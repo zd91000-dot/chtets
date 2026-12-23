@@ -5,8 +5,11 @@ on:
 permissions: { contents: read }
 jobs:
   ipa:
-    runs-on: macos-26
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-26-intel, macos-26] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps: &setup
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -28,14 +31,17 @@ jobs:
           ls -lh Chtets.ipa
       - if: github.job == 'ipa'
         uses: actions/upload-artifact@v4
-        with: { name: Chtets-ipa, path: Chtets.ipa, compression-level: 0 }
+        with: { name: "Chtets-ipa-${{ matrix.os }}", path: Chtets.ipa, compression-level: 0 }
       - name: Тесты и снимки экрана
         if: github.job == 'test'
         run: bash scripts/ci_test.sh
       - if: github.job == 'test' && always()
         uses: actions/upload-artifact@v4
-        with: { name: test-output, path: out }
+        with: { name: "test-output-${{ matrix.os }}", path: out }
   test:
-    runs-on: macos-15
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15-intel, macos-15] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps: *setup
