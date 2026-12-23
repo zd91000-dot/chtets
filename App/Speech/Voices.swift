@@ -11,29 +11,43 @@ struct VoiceOption: Identifiable, Equatable {
 }
 
 enum VoiceCatalog {
-    struct Neural { let key, name, language, detail: String }
+    struct Neural { let key, name, detail: String }
 
-    static let neuralAll: [Neural] = [
-        .init(key: "irina", name: "Ирина", language: "ru", detail: "женский"),
-        .init(key: "dmitri", name: "Дмитрий", language: "ru", detail: "мужской"),
-        .init(key: "ruslan", name: "Руслан", language: "ru", detail: "мужской"),
-        .init(key: "denis", name: "Денис", language: "ru", detail: "мужской"),
-        .init(key: "amy", name: "Amy", language: "en", detail: "женский"),
-        .init(key: "ryan", name: "Ryan", language: "en", detail: "мужской")
+    /// Голоса Supertonic. Номера 10-19 получены смешением пар исходных голосов (см. scripts/mix_voices.py).
+    static let live: [Neural] = {
+        let women = ["Анна", "Елена", "Мария", "Ольга", "Софья", "Татьяна", "Наталья", "Вера", "Юлия", "Дарья"]
+        let men = ["Александр", "Михаил", "Андрей", "Виктор", "Роман", "Сергей", "Николай", "Павел", "Артём", "Борис"]
+        let womenIDs = Array(0...4) + Array(10...14), menIDs = Array(5...9) + Array(15...19)
+        return zip(menIDs, men).map { Neural(key: "st\($0)", name: $1, detail: "мужской") }
+            + zip(womenIDs, women).map { Neural(key: "st\($0)", name: $1, detail: "женский") }
+    }()
+
+    /// Более простые, зато самые быстрые голоса Piper. Только русский язык.
+    static let fast: [Neural] = [
+        .init(key: "irina", name: "Ирина", detail: "женский"), .init(key: "dmitri", name: "Дмитрий", detail: "мужской"),
+        .init(key: "ruslan", name: "Руслан", detail: "мужской"), .init(key: "denis", name: "Денис", detail: "мужской")
+    ]
+
+    static let liveLanguages: Set<String> = [
+        "ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "cs", "sk", "bg", "nl", "sv", "da", "fi", "el", "hu", "ro", "tr", "ja", "ko"
     ]
 
     static var folder: URL? { Bundle.main.url(forResource: "Voices", withExtension: nil) }
 
+    static func liveNumber(_ key: String) -> Int32? { key.hasPrefix("st") ? Int32(key.dropFirst(2)) : nil }
+
     static func modelFolder(_ key: String) -> URL? {
-        guard let f = folder?.appendingPathComponent(key),
-              FileManager.default.fileExists(atPath: f.appendingPathComponent("model.onnx").path) else { return nil }
+        let isLive = liveNumber(key) != nil
+        guard let f = folder?.appendingPathComponent(isLive ? "supertonic" : key),
+              FileManager.default.fileExists(atPath: f.appendingPathComponent(isLive ? "voice.bin" : "model.onnx").path) else { return nil }
         return f
     }
 
-    static func neural() -> [VoiceOption] {
-        neuralAll.filter { modelFolder($0.key) != nil }.map {
-            VoiceOption(id: "neural:" + $0.key, name: $0.name, language: $0.language,
-                        detail: "Нейроголос, \($0.detail)", kind: .neural, rank: 10)
+    static func neural(for language: String) -> [VoiceOption] {
+        let first = liveLanguages.contains(language) ? live : []
+        return (first + (language == "ru" ? fast : [])).filter { modelFolder($0.key) != nil }.map {
+            VoiceOption(id: "neural:" + $0.key, name: $0.name, language: language,
+                        detail: (liveNumber($0.key) != nil ? "Живой голос, " : "Быстрый голос, ") + $0.detail, kind: .neural, rank: 10)
         }
     }
 
@@ -56,9 +70,9 @@ enum VoiceCatalog {
 
     /// Голос по умолчанию: нейроголос нужного языка, затем лучший системный.
     static func defaultID(for language: String) -> String {
-        if let n = neural().first(where: { $0.language == language }) { return n.id }
+        if let n = neural(for: language).first { return n.id }
         if let s = system().first(where: { $0.language == language }) { return s.id }
-        return neural().first?.id ?? system().first?.id ?? ""
+        return system().first?.id ?? ""
     }
 
     static func exists(_ id: String) -> Bool {
@@ -67,7 +81,7 @@ enum VoiceCatalog {
     }
 
     static func name(_ id: String) -> String {
-        if id.hasPrefix("neural:") { return neuralAll.first { "neural:" + $0.key == id }?.name ?? "Голос" }
+        if id.hasPrefix("neural:") { return (live + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
         return AVSpeechSynthesisVoice(identifier: id)?.name ?? "Голос"
     }
 }

@@ -61,12 +61,11 @@ struct Prefs: Codable, Equatable {
 @MainActor
 final class AppSettings: ObservableObject {
     @Published var prefs: Prefs {
-        didSet { if let d = try? JSONEncoder().encode(prefs) { UserDefaults.standard.set(d, forKey: "prefs") } }
+        didSet { Stored.save(prefs, "prefs") }
     }
 
     init() {
-        prefs = UserDefaults.standard.data(forKey: "prefs")
-            .flatMap { try? JSONDecoder().decode(Prefs.self, from: $0) } ?? Prefs()
+        prefs = Stored.load("prefs", fallback: Prefs())
     }
 
     func voice(for language: String) -> String {

@@ -36,7 +36,7 @@ final class AudioExporter: ObservableObject {
                     let text = SpokenText.prepare(s.text, language: language, rules: prefs.rules)
                     if SpokenText.isSpeakable(text) {
                         if voice.hasPrefix("neural:") {
-                            if let b = await NeuralTTS.shared.synthesize(text, voice: String(voice.dropFirst(7)),
+                            if let b = await NeuralTTS.shared.synthesize(text, voice: String(voice.dropFirst(7)), language: language,
                                                                          speed: prefs.speed, pause: s.endsParagraph ? 0.45 : 0.2) {
                                 try write(b, to: url)
                             }

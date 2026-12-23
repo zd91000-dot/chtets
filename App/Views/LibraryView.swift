@@ -5,6 +5,7 @@ struct LibraryView: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var router: Router
 
     private enum Sheet: Identifiable { case settings, paste, apple, edit(BookMeta)
         var id: String {
@@ -21,7 +22,6 @@ struct LibraryView: View {
     @State private var picking = false
     @State private var pickFolder = false
     @State private var sheet: Sheet?
-    @State private var reading = false
     @State private var toDelete: BookMeta?
 
     private var shown: [BookMeta] {
@@ -58,7 +58,7 @@ struct LibraryView: View {
             .navigationTitle("Библиотека")
             .searchable(text: $query, prompt: "Название или автор")
             .toolbar { toolbar }
-            .safeAreaInset(edge: .bottom) { MiniPlayer { reading = true } }
+            .safeAreaInset(edge: .bottom) { NowBar() }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: pickFolder ? [.folder] : [.item],
                       allowsMultipleSelection: !pickFolder) { result in
@@ -75,7 +75,6 @@ struct LibraryView: View {
             case .edit(let b): EditView(book: b)
             }
         }
-        .fullScreenCover(isPresented: $reading) { ReaderView() }
         .alert("Импорт", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(library.message ?? "") }
@@ -91,7 +90,7 @@ struct LibraryView: View {
 
     private func open(_ b: BookMeta) {
         player.open(b)
-        if player.book?.id == b.id { reading = true } else { library.message = player.errorText }
+        if player.book?.id == b.id { router.reader = true } else { library.message = player.errorText }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

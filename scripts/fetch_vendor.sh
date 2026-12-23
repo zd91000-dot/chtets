@@ -27,8 +27,20 @@ voice ru_RU-irina irina & A=$!
 voice ru_RU-dmitri dmitri & B=$!
 voice ru_RU-ruslan ruslan & C=$!
 voice ru_RU-denis denis & D=$!
-voice en_US-amy amy & E=$!
-voice en_US-ryan ryan & F=$!
+live() {
+  get "$BASE/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2" "$TMP/st.tar.bz2"
+  mkdir "$TMP/st" && tar xjf "$TMP/st.tar.bz2" -C "$TMP/st" --strip-components 1
+  python3 scripts/mix_voices.py "$TMP/st/voice.bin" "$TMP/st/voice20.bin"
+  mv "$TMP/st/voice20.bin" "$TMP/st/voice.bin"
+  mv "$TMP/st" Vendor/Voices/supertonic
+}
+vlc() {
+  get https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz "$TMP/vlc.tar.xz"
+  mkdir "$TMP/vlc" && tar xJf "$TMP/vlc.tar.xz" -C "$TMP/vlc"
+  mv "$(find "$TMP/vlc" -name '*.xcframework' -type d | head -1)" Vendor/MobileVLCKit.xcframework
+}
+live & E=$!
+vlc & F=$!
 for p in $A $B $C $D $E $F; do wait "$p"; done
 mv "$TMP/irina/espeak-ng-data" Vendor/Voices/espeak-ng-data
 rm -rf "$TMP"

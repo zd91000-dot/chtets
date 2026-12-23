@@ -7,7 +7,7 @@ enum SleepMode: Equatable { case off, minutes(Int), endOfChapter }
 
 /// Плеер: читает книгу по предложениям системным или нейронным голосом.
 @MainActor
-final class Player: NSObject, ObservableObject {
+final class Player: NSObject, ObservableObject, AudioSource {
     @Published private(set) var book: BookMeta?
     @Published private(set) var chapters: [Chapter] = []
     @Published private(set) var chapterIndex = 0
@@ -35,7 +35,6 @@ final class Player: NSObject, ObservableObject {
     /// Увеличивается при каждой остановке, чтобы отбрасывать запоздавшие события.
     private var session = 0
     private var nextToQueue = 0
-    private var resumeAfterInterruption = false
     private var sleepTask: Task<Void, Never>?
     private var offsets: [Int] = [0]
     private var artwork: MPMediaItemArtwork?
@@ -46,7 +45,6 @@ final class Player: NSObject, ObservableObject {
         super.init()
         synth.delegate = self
         engine.attach(node)
-        setupRemote()
         observeAudio()
     }
 
@@ -93,7 +91,7 @@ final class Player: NSObject, ObservableObject {
         book = nil
         chapters = []
         sentences = []
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if AudioHub.shared.current === self { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
     }
 
     private func load(chapter: Int, sentence: Int) {
@@ -146,6 +144,13 @@ final class Player: NSObject, ObservableObject {
 
     func toggle() { isPlaying ? pause() : play() }
 
+    var isActive: Bool { isPlaying }
+    var usesSkipButtons: Bool { true }
+    var canSeek: Bool { true }
+    func next() { nextChapter() }
+    func previous() { previousChapter() }
+    func seek(to seconds: Double) { if chapterDuration > 0 { seek(fraction: seconds / chapterDuration) } }
+
     func play() {
         guard book != nil, !sentences.isEmpty else { return }
         do {
@@ -153,6 +158,7 @@ final class Player: NSObject, ObservableObject {
             try s.setCategory(.playback, mode: .spokenAudio)
             try s.setActive(true)
         } catch { errorText = "Не удалось включить звук: \(error.localizedDescription)"; return }
+        AudioHub.shared.take(self, kind: .book)
         stopAudio()
         start()
     }
@@ -256,7 +262,7 @@ final class Player: NSObject, ObservableObject {
                 let s = self.sentences[i]
                 let text = self.spoken(s)
                 guard SpokenText.isSpeakable(text) else { continue }
-                let buffer = await NeuralTTS.shared.synthesize(text, voice: key, speed: speed,
+                let buffer = await NeuralTTS.shared.synthesize(text, voice: key, language: self.language, speed: speed,
                                                                pause: s.endsParagraph ? 0.45 : 0.2)
                 guard self.session == token else { return }
                 guard let buffer else {
@@ -343,7 +349,7 @@ final class Player: NSObject, ObservableObject {
     // MARK: Экран блокировки и наушники
 
     private func updateNowPlaying() {
-        guard let book else { return }
+        guard let book, AudioHub.shared.current === self else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: chapter?.title ?? book.title,
             MPMediaItemPropertyAlbumTitle: book.title,
@@ -356,56 +362,8 @@ final class Player: NSObject, ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private func setupRemote() {
-        let c = MPRemoteCommandCenter.shared()
-        func on(_ cmd: MPRemoteCommand, _ action: @escaping @MainActor (Player) -> Void) {
-            cmd.addTarget { [weak self] _ in
-                Task { @MainActor in if let self { action(self) } }
-                return .success
-            }
-        }
-        on(c.playCommand) { $0.play() }
-        on(c.pauseCommand) { $0.pause() }
-        on(c.togglePlayPauseCommand) { $0.toggle() }
-        on(c.nextTrackCommand) { $0.nextChapter() }
-        on(c.previousTrackCommand) { $0.previousChapter() }
-        c.skipForwardCommand.preferredIntervals = [15]
-        c.skipBackwardCommand.preferredIntervals = [15]
-        on(c.skipForwardCommand) { $0.skip(seconds: 15) }
-        on(c.skipBackwardCommand) { $0.skip(seconds: -15) }
-        c.changePlaybackPositionCommand.addTarget { [weak self] e in
-            guard let time = (e as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
-            Task { @MainActor in
-                guard let self, self.chapterDuration > 0 else { return }
-                self.seek(fraction: time / self.chapterDuration)
-            }
-            return .success
-        }
-    }
-
     private func observeAudio() {
         let nc = NotificationCenter.default
-        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
-            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            let options = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-            let shouldResume = options.contains(.shouldResume)
-            Task { @MainActor in
-                guard let self else { return }
-                if type == .began {
-                    self.resumeAfterInterruption = self.isPlaying
-                    if self.isPlaying { self.pause() }
-                } else if self.resumeAfterInterruption {
-                    self.resumeAfterInterruption = false
-                    if shouldResume { self.play() }
-                }
-            }
-        }
-        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] n in
-            let reason = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            // Наушники вынули: останавливаемся, чтобы не читать вслух на весь вагон.
-            guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-            Task { @MainActor in if let self, self.isPlaying { self.pause() } }
-        }
         nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isPlaying, self.voiceID.hasPrefix("neural:"), !self.engine.isRunning else { return }
@@ -437,9 +395,11 @@ extension Player: AVSpeechSynthesizerDelegate {
                                        utterance u: AVSpeechUtterance) {
         let id = ObjectIdentifier(u), text = u.speechString
         Task { @MainActor in
-            // Если текст менялся словарём, позиции слов не совпадают: подсвечиваем только фразу.
-            guard let i = self.utterances[id], i < self.sentences.count, self.sentences[i].text == text else { return }
-            self.wordRange = NSRange(location: self.sentences[i].range.location + r.location, length: r.length)
+            // Кавычки не произносятся, поэтому позицию слова переводим обратно в текст книги.
+            // Если фразу изменил словарь, подсвечиваем её целиком.
+            guard let i = self.utterances[id], i < self.sentences.count,
+                  let o = SpokenText.originalRange(r, spoken: text, original: self.sentences[i].text) else { return }
+            self.wordRange = NSRange(location: self.sentences[i].range.location + o.location, length: o.length)
         }
     }
 }

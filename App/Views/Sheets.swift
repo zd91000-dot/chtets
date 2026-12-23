@@ -138,7 +138,7 @@ final class VoicePreview: ObservableObject {
         stop()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
-        let text = v.language == "ru" ? "Здравствуйте! Меня зовут \(v.name). Так я буду читать ваши книги."
+        let text = v.language == "ru" ? "Старый дом стоял на краю деревни. Неужели вы всё-таки приехали? — тихо спросила она."
                                       : "Hello! This is how I will read your books."
         active = v.id
         task = Task {
@@ -149,7 +149,7 @@ final class VoicePreview: ObservableObject {
                 u.pitchMultiplier = Float(prefs.pitch)
                 synth.speak(u)
                 repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while synth.isSpeaking && !Task.isCancelled
-            } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), speed: prefs.speed, pause: 0.2),
+            } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), language: v.language, speed: prefs.speed, pause: 0.2),
                       !Task.isCancelled {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview.caf")
                 try? FileManager.default.removeItem(at: url)
@@ -187,9 +187,9 @@ struct VoicePicker: View {
             if embedded { list.navigationTitle("Голос").navigationBarTitleDisplayMode(.inline) }
             else { NavigationStack { list.sheetTitle("Голос") } }
         }
-        .onAppear { all = VoiceCatalog.neural() + VoiceCatalog.system() }
+        .onAppear { all = VoiceCatalog.neural(for: language) + VoiceCatalog.system() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            all = VoiceCatalog.neural() + VoiceCatalog.system()
+            all = VoiceCatalog.neural(for: language) + VoiceCatalog.system()
         }
         .onDisappear { preview.stop() }
     }
@@ -197,7 +197,8 @@ struct VoicePicker: View {
     private var list: some View {
         let selected = settings.voice(for: language)
         return List {
-                section("Нейроголоса, работают без интернета", all.filter { $0.kind == .neural && $0.language == language }, selected)
+                section("Живые голоса, работают без интернета", all.filter { $0.detail.hasPrefix("Живой") }, selected)
+                section("Быстрые голоса", all.filter { $0.detail.hasPrefix("Быстрый") }, selected)
                 section("Голоса iPhone", all.filter { $0.kind == .system && $0.language == language }, selected)
                 Section {
                     NavigationLink("Как добавить ещё голоса") { VoiceHelp() }
@@ -231,7 +232,7 @@ struct VoicePicker: View {
                         .accessibilityAddTraits(v.id == selected ? .isSelected : [])
                         Button {
                             if preview.active == v.id { preview.stop() }
-                            else { player.pause(); preview.play(v, prefs: settings.prefs) }
+                            else { AudioHub.shared.pauseAll(); preview.play(v, prefs: settings.prefs) }
                         } label: {
                             Image(systemName: preview.active == v.id ? "stop.circle.fill" : "play.circle").font(.title2).frame(width: 44, height: 44)
                         }
@@ -270,12 +271,12 @@ struct SpeedView: View {
                 Section("Скорость") {
                     Text(speedText(settings.prefs.speed)).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                         .frame(maxWidth: .infinity)
-                    Slider(value: $settings.prefs.speed, in: 0.5...3, step: 0.05) { editing in if !editing { player.reloadVoice() } }
+                    Slider(value: $settings.prefs.speed, in: 0.3...3, step: 0.05) { editing in if !editing { player.reloadVoice() } }
                         .accessibilityLabel("Скорость")
                     HStack {
-                        ForEach([0.8, 1.0, 1.25, 1.5, 2.0], id: \.self) { v in
+                        ForEach([0.5, 0.7, 0.85, 1.0, 1.25, 1.5], id: \.self) { v in
                             Button(speedText(v)) { settings.prefs.speed = v; player.reloadVoice() }
-                                .buttonStyle(.bordered).frame(maxWidth: .infinity)
+                                .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
                         }
                     }
                     .font(.footnote)

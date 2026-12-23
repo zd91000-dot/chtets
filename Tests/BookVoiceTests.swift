@@ -139,17 +139,47 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(SpokenText.prepare("В США и т. д.", language: "ru", rules: r), "В сэ шэ а и так далее")
     }
 
-    func testEveryNeuralVoiceSpeaks() async throws {
-        XCTAssertEqual(VoiceCatalog.neural().count, 6)
-        for v in VoiceCatalog.neuralAll {
-            let text = v.language == "ru" ? "Добрый вечер, это проверка голоса." : "Good evening, this is a voice test."
-            let b = await NeuralTTS.shared.synthesize(text, voice: v.key, speed: 1, pause: 0)
-            let buffer = try XCTUnwrap(b, v.key)
-            let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
-            XCTAssertTrue((1...6).contains(seconds), "\(v.key): \(seconds)")
-            let peak = (0..<Int(buffer.frameLength)).map { abs(buffer.floatChannelData![0][$0]) }.max()!
-            XCTAssertGreaterThan(peak, 0.05, v.key)
+    func testVoices() async throws {
+        XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 24)
+        XCTAssertEqual(Set(VoiceCatalog.live.map(\.key)).count, 20)
+        for (key, lang) in [("st0", "ru"), ("st7", "ru"), ("st10", "ru"), ("st19", "ru"), ("st5", "en"), ("irina", "ru"), ("dmitri", "ru"), ("ruslan", "ru"), ("denis", "ru")] {
+            let text = lang == "ru" ? "Добрый вечер, это проверка голоса." : "Good evening, this is a voice test."
+            let made = await NeuralTTS.shared.synthesize(text, voice: key, language: lang, speed: 1, pause: 0)
+            let b = try XCTUnwrap(made, key)
+            let seconds = Double(b.frameLength) / b.format.sampleRate
+            XCTAssertTrue((1...6).contains(seconds), "\(key): \(seconds)")
+            let peak = (0..<Int(b.frameLength)).map { abs(b.floatChannelData![0][$0]) }.max()!
+            XCTAssertGreaterThan(peak, 0.05, key)
         }
+    }
+
+    func testSlowSpeechIsLonger() async throws {
+        func length(_ speed: Double) async -> Double {
+            let b = await NeuralTTS.shared.synthesize("Старый дом стоял на самом краю деревни.", voice: "st5", speed: speed, pause: 0)
+            return Double(b?.frameLength ?? 0) / (b?.format.sampleRate ?? 1)
+        }
+        let normal = await length(1), slow = await length(0.3), fast = await length(2)
+        XCTAssertEqual(slow / normal, 1 / 0.3, accuracy: 0.5)
+        XCTAssertEqual(fast / normal, 0.5, accuracy: 0.1)
+    }
+
+    func testStretchKeepsPitch() {
+        let rate = 22_050.0
+        let tone = (0..<22_050).map { Float(sin(2 * Double.pi * 200 * Double($0) / rate)) }
+        let out = TimeStretch.apply(tone, rate: 0.5, sampleRate: rate)
+        XCTAssertEqual(Double(out.count), 44_100, accuracy: 1000)
+        let crossings = zip(out, out.dropFirst()).filter { $0 < 0 && $1 >= 0 }.count
+        XCTAssertEqual(Double(crossings) / (Double(out.count) / rate), 200, accuracy: 6)
+    }
+
+    func testQuotesAreSilent() {
+        let original = #"Он сказал: «Привет, "мир"» \\ и д’Артаньян ушёл."#
+        let spoken = SpokenText.prepare(original, language: "ru", rules: [])
+        XCTAssertFalse(spoken.contains { "«»\"\\".contains($0) }, spoken)
+        XCTAssertTrue(spoken.contains("д’Артаньян"))
+        let r = (spoken as NSString).range(of: "мир")
+        let back = SpokenText.originalRange(r, spoken: spoken, original: original)
+        XCTAssertEqual(back, (original as NSString).range(of: "мир"))
     }
 }
 
@@ -186,5 +216,96 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(library.books[0].bookmarks.first?.snippet, "Три.")
         player.seek(fraction: 0)
         XCTAssertEqual(player.sentenceIndex, 0)
+    }
+}
+
+@MainActor
+final class MediaTests: XCTestCase {
+    private func files() throws -> [URL] {
+        let dir = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Audio", withExtension: nil))
+        return try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
+    }
+    private func library() -> MusicLibrary {
+        MusicLibrary(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+    }
+
+    func testImportsEveryFormat() async throws {
+        let list = try files(), lib = library()
+        XCTAssertEqual(list.count, 13)
+        for f in list {
+            let t = try await lib.importOne(f)
+            XCTAssertEqual(t.duration, 1.5, accuracy: 0.3, f.lastPathComponent)
+            XCTAssertGreaterThan(t.sampleRate, 8000, f.lastPathComponent)
+        }
+        XCTAssertEqual(lib.tracks.first { $0.format == "FLAC" }?.artist, "Тест")
+        XCTAssertEqual(lib.tracks.first { $0.format == "FLAC" }?.title, "Тон")
+    }
+
+    func testPlaysQueueToTheEnd() async throws {
+        let lib = library()
+        for f in try files() where ["flac", "opus", "wma"].contains(f.pathExtension) { try await lib.importOne(f) }
+        let deck = Deck(music: lib, radio: RadioStore())
+        deck.prefs = MediaPrefs()
+        deck.prefs.equalizerOn = true
+        deck.prefs.bands[0] = 6
+        deck.play(lib.tracks[0], in: lib.tracks)
+        XCTAssertTrue(deck.isActive)
+        var seen = Set<UUID>()
+        for _ in 0..<400 where deck.isActive {
+            if deck.time > 0.2, let t = deck.track { seen.insert(t.id) }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertNil(deck.errorText)
+        XCTAssertFalse(deck.isActive)
+        XCTAssertEqual(seen.count, 3)
+        deck.prefs = MediaPrefs()
+    }
+
+    func testBookAndMusicDoNotOverlap() async throws {
+        let lib = library()
+        try await lib.importOne(try XCTUnwrap(files().first { $0.pathExtension == "wav" }))
+        let deck = Deck(music: lib, radio: RadioStore())
+        let books = Library(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let player = Player(library: books, settings: AppSettings())
+        player.open(try books.add(ParsedBook(title: "Т", language: "ru", chapters: [Chapter(title: "А", paragraphs: ["Раз два три четыре пять."])]), format: "TXT"))
+        player.play()
+        deck.play(lib.tracks[0], in: lib.tracks)
+        XCTAssertFalse(player.isPlaying)
+        player.play()
+        XCTAssertFalse(deck.isActive)
+        player.pause()
+    }
+
+    func testRadioCatalogParsing() throws {
+        let json = #"[{"stationuuid":"1","name":" Тест ","url":"http://a/b","url_resolved":"","codec":"MP3","bitrate":128,"country":"Russia","tags":"pop,rock,x","favicon":null},{"stationuuid":"2","name":"Дубль","url":"http://a/b"}]"#
+        let s = try RadioCatalog.decode(Data(json.utf8))
+        XCTAssertEqual(s.map(\.name), ["Тест"])
+        XCTAssertEqual(s[0].details, "Russia, MP3 128 кбит/с, pop, rock")
+        XCTAssertEqual(RadioCatalog.firstStream(in: "[playlist]\nFile1=http://x/y\n"), "http://x/y")
+        XCTAssertEqual(RadioCatalog.firstStream(in: "#EXTM3U\nhttps://x/z"), "https://x/z")
+    }
+
+    /// Проверяет настоящий эфир: каталог, поток и приём звука.
+    func testLiveRadio() async throws {
+        let found = (try? await RadioCatalog.search(name: "", country: "DE", tag: "", order: "clickcount", minBitrate: 0, offset: 0)) ?? []
+        try XCTSkipIf(found.isEmpty, "Каталог недоступен со сборочной машины")
+        let deck = Deck(music: library(), radio: RadioStore())
+        var heard = false
+        for s in found.prefix(4) where !heard {
+            deck.play(s)
+            for _ in 0..<150 where !heard {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                heard = deck.isActive && !deck.isBuffering
+            }
+        }
+        deck.pause()
+        XCTAssertTrue(heard)
+    }
+
+    func testSettingsSurviveUpdate() {
+        // Настройки старой версии не знают новых полей и не должны сбрасываться.
+        let p = Stored.merge(Data(#"{"speed":1.5,"rules":[]}"#.utf8), into: Prefs())
+        XCTAssertEqual(p.speed, 1.5)
+        XCTAssertEqual(p.fontSize, Prefs().fontSize)
     }
 }

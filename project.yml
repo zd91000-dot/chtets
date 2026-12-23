@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   BookVoice:
@@ -21,6 +21,8 @@ targets:
         buildPhase: resources
     dependencies:
       - framework: Vendor/sherpa-onnx.xcframework
+        embed: true
+      - framework: Vendor/MobileVLCKit.xcframework
         embed: true
     settings:
       base:
@@ -39,6 +41,8 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
+        # Многие радиостанции вещают только по http.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -55,6 +59,7 @@ targets:
               - public.plain-text
               - public.html
               - public.zip-archive
+              - public.audio
               - app.chtets.fb2
               - app.chtets.mobi
         UTImportedTypeDeclarations:
@@ -71,8 +76,11 @@ targets:
     platform: iOS
     sources:
       - path: Tests
-        excludes: [Fixtures]
+        excludes: [Fixtures, Audio]
       - path: Tests/Fixtures
+        type: folder
+        buildPhase: resources
+      - path: Tests/Audio
         type: folder
         buildPhase: resources
     dependencies: [{ target: BookVoice }]

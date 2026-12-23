@@ -70,12 +70,50 @@ enum SpokenText {
             t = t.replacingOccurrences(of: p, with: NSRegularExpression.escapedTemplate(for: r.to),
                                        options: [.regularExpression, .caseInsensitive])
         }
+        t = removeSilentMarks(t)
         if language == "ru" {
             for (p, v) in abbreviations {
                 t = t.replacingOccurrences(of: p, with: v, options: [.regularExpression, .caseInsensitive])
             }
         }
         return t
+    }
+
+    private static let silent = Set("\"«»„“”‟‹›‚‘`´*_#~^|<>{}[]•●■◆\\\u{2028}\u{FFFC}")
+
+    /// Кавычки, обратная черта и служебные знаки остаются на экране, но вслух не произносятся.
+    static func removeSilentMarks(_ s: String) -> String {
+        let c = Array(s)
+        var out = ""
+        for (i, ch) in c.enumerated() {
+            if silent.contains(ch) { continue }
+            if ch == "'" || ch == "’" {
+                // Апостроф внутри слова нужен: don't, д’Артаньян.
+                let inside = i > 0 && i + 1 < c.count && c[i - 1].isLetter && c[i + 1].isLetter
+                if !inside { continue }
+            }
+            if ch.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) { continue }
+            out.append(ch)
+        }
+        return out
+    }
+
+    /// Переводит позицию слова из произносимого текста в исходный.
+    /// Работает, если символы только удалялись; иначе nil.
+    static func originalRange(_ r: NSRange, spoken: String, original: String) -> NSRange? {
+        if spoken == original { return r }
+        let s = Array(spoken.utf16), o = Array(original.utf16)
+        var j = 0
+        var map: [Int] = []
+        for unit in s {
+            while j < o.count, o[j] != unit { j += 1 }
+            guard j < o.count else { return nil }
+            map.append(j)
+            j += 1
+        }
+        guard r.length > 0, r.location >= 0, r.location + r.length <= map.count else { return nil }
+        let start = map[r.location], end = map[r.location + r.length - 1] + 1
+        return NSRange(location: start, length: end - start)
     }
 
     static func isSpeakable(_ s: String) -> Bool { s.contains { $0.isLetter || $0.isNumber } }
