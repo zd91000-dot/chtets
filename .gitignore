@@ -1,0 +1,8 @@
+Vendor/
+Tests/Fixtures/
+build/
+Payload/
+out/
+*.xcodeproj/
+*.ipa
+App/Info.plist

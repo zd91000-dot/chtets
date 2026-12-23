@@ -1,0 +1,83 @@
+name: BookVoice
+options:
+  bundleIdPrefix: app.chtets
+  deploymentTarget: { iOS: "16.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  BookVoice:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: Vendor/Voices
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: Vendor/sherpa-onnx.xcframework
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.chtets.reader
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Чтец
+        CFBundleDevelopmentRegion: ru
+        CFBundleLocalizations: [ru]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Книга
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.idpf.epub-container
+              - com.adobe.pdf
+              - org.openxmlformats.wordprocessingml.document
+              - org.oasis-open.opendocument.text
+              - public.rtf
+              - public.plain-text
+              - public.html
+              - public.zip-archive
+              - app.chtets.fb2
+              - app.chtets.mobi
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: app.chtets.fb2
+            UTTypeDescription: Книга FictionBook
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [fb2, fbz] }
+          - UTTypeIdentifier: app.chtets.mobi
+            UTTypeDescription: Книга Kindle
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [mobi, azw, azw3, prc] }
+  BookVoiceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+        excludes: [Fixtures]
+      - path: Tests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies: [{ target: BookVoice }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: "YES" } }
+schemes:
+  BookVoice:
+    build: { targets: { BookVoice: all, BookVoiceTests: [test] } }
+    test: { targets: [BookVoiceTests] }

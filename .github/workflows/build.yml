@@ -1,0 +1,41 @@
+name: Сборка iPhone
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps: &setup
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: vendor
+        with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh') }}" }
+      - if: steps.vendor.outputs.cache-hit != 'true'
+        run: bash scripts/fetch_vendor.sh
+      - run: python3 scripts/make_fixtures.py && brew install --quiet xcodegen && xcodegen generate
+      - name: Сборка IPA
+        if: github.job == 'ipa'
+        run: |
+          set -o pipefail
+          xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E 'error:|warning: .*App/|BUILD' || true
+          grep -q 'BUILD SUCCEEDED' build.log
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/BookVoice.app Payload/
+          test -f Payload/BookVoice.app/Voices/irina/model.onnx
+          zip -qry Chtets.ipa Payload
+          ls -lh Chtets.ipa
+      - if: github.job == 'ipa'
+        uses: actions/upload-artifact@v4
+        with: { name: Chtets-ipa, path: Chtets.ipa, compression-level: 0 }
+      - name: Тесты и снимки экрана
+        if: github.job == 'test'
+        run: bash scripts/ci_test.sh
+      - if: github.job == 'test' && always()
+        uses: actions/upload-artifact@v4
+        with: { name: test-output, path: out }
+  test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps: *setup

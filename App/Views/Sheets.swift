@@ -1,0 +1,390 @@
+import SwiftUI
+import AVFoundation
+
+private struct Done: ViewModifier {
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+    func body(content: Content) -> some View {
+        content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+    }
+}
+extension View { func sheetTitle(_ t: String) -> some View { modifier(Done(title: t)) } }
+
+struct ContentsView: View {
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var tab = 0
+
+    private var bookmarks: [Bookmark] { library.books.first { $0.id == player.book?.id }?.bookmarks ?? [] }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("", selection: $tab) { Text("Главы").tag(0); Text("Закладки").tag(1) }
+                    .pickerStyle(.segmented).padding()
+                if tab == 0 { chapters } else { marks }
+            }
+            .sheetTitle("Содержание")
+        }
+    }
+
+    private var chapters: some View {
+        ScrollViewReader { proxy in
+            List(Array(player.chapters.enumerated()), id: \.offset) { i, c in
+                Button { player.go(chapter: i); dismiss() } label: {
+                    HStack {
+                        Text(c.title).fontWeight(i == player.chapterIndex ? .semibold : .regular)
+                        Spacer()
+                        if i == player.chapterIndex { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint) }
+                    }
+                }
+                .foregroundStyle(.primary)
+                .id(i)
+            }
+            .listStyle(.plain)
+            .onAppear { proxy.scrollTo(player.chapterIndex, anchor: .center) }
+        }
+    }
+
+    @ViewBuilder private var marks: some View {
+        if bookmarks.isEmpty {
+            Text("Закладок пока нет. Добавьте их через меню «…» во время чтения.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40).frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            List {
+                ForEach(bookmarks) { b in
+                    Button { player.go(chapter: b.position.chapter, sentence: b.position.sentence); dismiss() } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(b.snippet).lineLimit(3)
+                            Text(b.chapterTitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+                .onDelete { set in
+                    guard let id = player.book?.id else { return }
+                    for b in set.map({ bookmarks[$0].id }) { library.removeBookmark(b, from: id) }
+                }
+            }
+            .listStyle(.plain)
+        }
+    }
+}
+
+struct SearchView: View {
+    private struct Hit: Identifiable { let id: Int; let chapter: Int; let paragraph: Int; let title: String; let snippet: String }
+    @EnvironmentObject private var player: Player
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var hits: [Hit] = []
+    @State private var searched = false
+
+    var body: some View {
+        NavigationStack {
+            List(hits) { h in
+                Button {
+                    player.go(chapter: h.chapter)
+                    player.go(paragraph: h.paragraph)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(h.snippet).lineLimit(3)
+                        Text(h.title).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+            .overlay { if searched && hits.isEmpty { Text("Ничего не найдено").foregroundStyle(.secondary) } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Слово или фраза")
+            .task(id: query) { await search() }
+            .sheetTitle("Поиск")
+        }
+    }
+
+    private func search() async {
+        searched = false
+        guard query.count > 1 else { hits = []; return }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        if Task.isCancelled { return }
+        let q = query, chapters = player.chapters
+        let found = await Task.detached { () -> [Hit] in
+            var out: [Hit] = []
+            for (c, ch) in chapters.enumerated() {
+                for (p, text) in ch.paragraphs.enumerated() {
+                    guard let r = text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) else { continue }
+                    let from = text.index(r.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+                    out.append(Hit(id: out.count, chapter: c, paragraph: p, title: ch.title,
+                                   snippet: (from > text.startIndex ? "…" : "") + String(text[from...].prefix(160))))
+                    if out.count >= 200 { return out }
+                }
+            }
+            return out
+        }.value
+        if !Task.isCancelled { hits = found; searched = true }
+    }
+}
+
+/// Короткое прослушивание голоса.
+@MainActor
+final class VoicePreview: ObservableObject {
+    @Published private(set) var active: String?
+    private let synth = AVSpeechSynthesizer()
+    private var audio: AVAudioPlayer?
+    private var task: Task<Void, Never>?
+
+    func play(_ v: VoiceOption, prefs: Prefs) {
+        stop()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let text = v.language == "ru" ? "Здравствуйте! Меня зовут \(v.name). Так я буду читать ваши книги."
+                                      : "Hello! This is how I will read your books."
+        active = v.id
+        task = Task {
+            if v.kind == .system {
+                let u = AVSpeechUtterance(string: text)
+                u.voice = AVSpeechSynthesisVoice(identifier: v.id)
+                u.rate = SpokenText.systemRate(prefs.speed)
+                u.pitchMultiplier = Float(prefs.pitch)
+                synth.speak(u)
+                repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while synth.isSpeaking && !Task.isCancelled
+            } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), speed: prefs.speed, pause: 0.2),
+                      !Task.isCancelled {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview.caf")
+                try? FileManager.default.removeItem(at: url)
+                do {
+                    try AVAudioFile(forWriting: url, settings: b.format.settings).write(from: b)
+                    audio = try AVAudioPlayer(contentsOf: url)
+                    audio?.play()
+                    try? await Task.sleep(nanoseconds: UInt64((audio?.duration ?? 0) * 1_000_000_000))
+                } catch {}
+            }
+            if !Task.isCancelled { active = nil }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        synth.stopSpeaking(at: .immediate)
+        audio?.stop()
+        active = nil
+    }
+}
+
+struct VoicePicker: View {
+    let language: String
+    /// true, когда экран открыт переходом из настроек, а не отдельным окном.
+    var embedded = false
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var player: Player
+    @StateObject private var preview = VoicePreview()
+    @State private var all: [VoiceOption] = []
+    @State private var showOthers = false
+
+    var body: some View {
+        Group {
+            if embedded { list.navigationTitle("Голос").navigationBarTitleDisplayMode(.inline) }
+            else { NavigationStack { list.sheetTitle("Голос") } }
+        }
+        .onAppear { all = VoiceCatalog.neural() + VoiceCatalog.system() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            all = VoiceCatalog.neural() + VoiceCatalog.system()
+        }
+        .onDisappear { preview.stop() }
+    }
+
+    private var list: some View {
+        let selected = settings.voice(for: language)
+        return List {
+                section("Нейроголоса, работают без интернета", all.filter { $0.kind == .neural && $0.language == language }, selected)
+                section("Голоса iPhone", all.filter { $0.kind == .system && $0.language == language }, selected)
+                Section {
+                    NavigationLink("Как добавить ещё голоса") { VoiceHelp() }
+                    Toggle("Показать другие языки", isOn: $showOthers)
+                }
+                if showOthers { section("Другие языки", all.filter { $0.language != language }, selected) }
+            }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ list: [VoiceOption], _ selected: String) -> some View {
+        if !list.isEmpty {
+            Section(title) {
+                ForEach(list) { v in
+                    HStack {
+                        Button {
+                            preview.stop()
+                            settings.prefs.voices[language] = v.id
+                            player.reloadVoice()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(v.name)
+                                    Text(v.detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if v.id == selected { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint) }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(v.id == selected ? .isSelected : [])
+                        Button {
+                            if preview.active == v.id { preview.stop() }
+                            else { player.pause(); preview.play(v, prefs: settings.prefs) }
+                        } label: {
+                            Image(systemName: preview.active == v.id ? "stop.circle.fill" : "play.circle").font(.title2).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Прослушать голос \(v.name)")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+}
+
+struct VoiceHelp: View {
+    var body: some View {
+        List {
+            Section("Бесплатные голоса Apple") {
+                Label("Откройте «Настройки» → «Универсальный доступ».", systemImage: "1.circle")
+                Label("Выберите «Устный контент» (в новых версиях iOS «Чтение и произнесение»), затем «Голоса» → «Русский».", systemImage: "2.circle")
+                Label("Скачайте голос с пометкой «улучшенный» или «премиум».", systemImage: "3.circle")
+                Label("Вернитесь сюда: голос появится в списке.", systemImage: "4.circle")
+            }
+            Section { Text("Голоса Siri Apple не открывает для других приложений.").foregroundStyle(.secondary) }
+        }
+        .navigationTitle("Ещё голоса")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SpeedView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Скорость") {
+                    Text(speedText(settings.prefs.speed)).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                        .frame(maxWidth: .infinity)
+                    Slider(value: $settings.prefs.speed, in: 0.5...3, step: 0.05) { editing in if !editing { player.reloadVoice() } }
+                        .accessibilityLabel("Скорость")
+                    HStack {
+                        ForEach([0.8, 1.0, 1.25, 1.5, 2.0], id: \.self) { v in
+                            Button(speedText(v)) { settings.prefs.speed = v; player.reloadVoice() }
+                                .buttonStyle(.bordered).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .font(.footnote)
+                }
+                if !player.voiceID.hasPrefix("neural:") {
+                    Section("Высота голоса") {
+                        Slider(value: $settings.prefs.pitch, in: 0.7...1.4, step: 0.05) { editing in if !editing { player.reloadVoice() } }
+                            .accessibilityLabel("Высота голоса")
+                    }
+                }
+            }
+            .sheetTitle("Скорость чтения")
+        }
+    }
+}
+
+struct LookFields: View {
+    @EnvironmentObject private var settings: AppSettings
+    var body: some View {
+        Section("Текст") {
+            Picker("Тема", selection: $settings.prefs.theme) { ForEach(ReaderTheme.allCases) { Text($0.title).tag($0) } }
+            Picker("Шрифт", selection: $settings.prefs.font) { ForEach(ReaderFont.allCases) { Text($0.title).tag($0) } }
+            Stepper("Размер: \(Int(settings.prefs.fontSize))", value: $settings.prefs.fontSize, in: 13...36)
+            Stepper("Интервал: \(Int(settings.prefs.lineSpacing))", value: $settings.prefs.lineSpacing, in: 0...20, step: 2)
+        }
+        Section("Во время чтения") {
+            Toggle("Прокручивать за голосом", isOn: $settings.prefs.autoScroll)
+            Toggle("Подсвечивать фразу", isOn: $settings.prefs.highlight)
+            Toggle("Не гасить экран", isOn: $settings.prefs.keepAwake)
+        }
+    }
+}
+
+struct LookView: View {
+    @EnvironmentObject private var settings: AppSettings
+    var body: some View {
+        NavigationStack { Form { LookFields() }.sheetTitle("Вид текста") }
+            .onDisappear { UIApplication.shared.isIdleTimerDisabled = settings.prefs.keepAwake }
+    }
+}
+
+struct ExportView: View {
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var settings: AppSettings
+    @StateObject private var exporter = AudioExporter()
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Text(player.chapter?.title ?? "").font(.headline).multilineTextAlignment(.center)
+                Text("Глава сохранится в файл M4A выбранным голосом и на текущей скорости.")
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if let p = exporter.progress {
+                    ProgressView(value: p) { Text("Готово \(Int(p * 100))%") }
+                    Text("Не закрывайте это окно до конца записи.").font(.footnote).foregroundStyle(.secondary)
+                    Button("Отменить") { exporter.cancel() }
+                } else if let url = exporter.result {
+                    ShareLink(item: url) { Label("Сохранить или отправить", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                } else {
+                    Button {
+                        player.pause()
+                        if let c = player.chapter {
+                            exporter.export(chapter: c, book: player.book?.title ?? "Книга", language: player.language, settings: settings)
+                        }
+                    } label: { Text("Создать аудиофайл").frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                }
+                if let e = exporter.error { Text(e).foregroundStyle(.red) }
+                Spacer()
+            }
+            .padding(24)
+            .sheetTitle("Глава в аудио")
+        }
+        .interactiveDismissDisabled(exporter.progress != nil)
+        .onDisappear { exporter.cancel() }
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var settings: AppSettings
+    @State private var from = ""
+    @State private var to = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Озвучка") {
+                    NavigationLink("Голос для русских книг") { VoicePicker(language: "ru", embedded: true) }
+                    NavigationLink("Голос для английских книг") { VoicePicker(language: "en", embedded: true) }
+                    NavigationLink("Как добавить ещё голоса") { VoiceHelp() }
+                }
+                Section {
+                    ForEach(settings.prefs.rules) { r in Text("\(r.from) → \(r.to)") }
+                        .onDelete { settings.prefs.rules.remove(atOffsets: $0) }
+                    TextField("Как написано", text: $from)
+                    TextField("Как читать", text: $to)
+                    Button("Добавить правило") {
+                        settings.prefs.rules.append(PronunciationRule(from: from.trimmingCharacters(in: .whitespaces), to: to))
+                        from = ""; to = ""
+                    }
+                    .disabled(from.trimmingCharacters(in: .whitespaces).isEmpty)
+                } header: { Text("Словарь произношения") } footer: {
+                    Text("Помогает, если имя или термин звучит неправильно. Например: «США» → «сэ шэ а».")
+                }
+                LookFields()
+                Section { Text("Книги хранятся только на этом iPhone. Озвучка работает без интернета.").foregroundStyle(.secondary) }
+            }
+            .sheetTitle("Настройки")
+        }
+    }
+}
