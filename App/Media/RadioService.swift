@@ -42,7 +42,7 @@ enum RadioCatalog {
             if !query.isEmpty { c.queryItems = query }
             guard let url = c.url else { continue }
             var r = URLRequest(url: url, timeoutInterval: 12)
-            r.setValue("Chtets/2.0", forHTTPHeaderField: "User-Agent")
+            r.setValue("Tembr/2.0", forHTTPHeaderField: "User-Agent")
             do {
                 let (data, response) = try await URLSession.shared.data(for: r)
                 if (response as? HTTPURLResponse)?.statusCode == 200 { return data }

@@ -241,7 +241,7 @@ struct AppleBooksHelp: View {
                 Section("Как передать книгу") {
                     Label("Откройте приложение «Книги» и найдите книгу в медиатеке.", systemImage: "1.circle")
                     Label("Нажмите «…» под обложкой и выберите «Поделиться».", systemImage: "2.circle")
-                    Label("Выберите «Чтец». Если его нет, нажмите «Сохранить в Файлы» и добавьте файл через плюс.", systemImage: "3.circle")
+                    Label("Выберите «Тембр». Если его нет, нажмите «Сохранить в Файлы» и добавьте файл через плюс.", systemImage: "3.circle")
                 }
                 Section {
                     Button("Открыть «Книги»") { if let u = URL(string: "ibooks://") { UIApplication.shared.open(u) } }
