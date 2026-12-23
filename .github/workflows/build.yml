@@ -5,7 +5,7 @@ on:
 permissions: { contents: read }
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     steps: &setup
       - uses: actions/checkout@v4
@@ -21,7 +21,7 @@ jobs:
           set -o pipefail
           xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E 'error:|warning: .*App/|BUILD' || true
-          grep -q 'BUILD SUCCEEDED' build.log
+          grep -q 'BUILD SUCCEEDED' build.log || { bash scripts/annotate.sh build.log; exit 1; }
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/BookVoice.app Payload/
           test -f Payload/BookVoice.app/Voices/irina/model.onnx
           zip -qry Chtets.ipa Payload

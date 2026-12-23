@@ -9,6 +9,7 @@ xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID"
 xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO test > out/test.log 2>&1
 STATUS=$?
 grep -E "error:|Test Case.*(passed|failed)|TEST (SUCCEEDED|FAILED)" out/test.log
+[ $STATUS -eq 0 ] || bash scripts/annotate.sh out/test.log
 xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/BookVoice.app
 xcrun simctl launch "$ID" app.chtets.reader; sleep 6
 xcrun simctl io "$ID" screenshot out/library.png
