@@ -32,14 +32,29 @@ open(p("koi8.txt"), "wb").write(("Глава 1\n\nЭто обычный русс
 
 # MOBI: PalmDoc-сжатие. Литералы и одна ссылка назад.
 html = "<html><body><h1>Начало</h1><p>Текст книги Kindle.</p><h1>Конец</h1><p>Последние слова.</p></body></html>".encode()
-packed = b"".join(bytes([len(html[i:i+8])]) + html[i:i+8] for i in range(0, len(html), 8))
-title = "Книга Kindle".encode()
-h = bytearray(232 + 16)
-struct.pack_into(">HHIHHI", h, 0, 2, 0, len(html), 1, 4096, 0)
-h[16:20] = b"MOBI"; struct.pack_into(">III", h, 20, 232, 2, 65001); struct.pack_into(">I", h, 36, 6)
-struct.pack_into(">II", h, 84, len(h), len(title))
-recs = [bytes(h) + title, packed]
-head = bytearray(78); head[60:68] = b"BOOKMOBI"; struct.pack_into(">H", head, 76, len(recs))
-off = 78 + 8 * len(recs); table = b""
-for i, r in enumerate(recs): table += struct.pack(">II", off, i); off += len(r)
-open(p("book.mobi"), "wb").write(bytes(head) + table + b"".join(recs))
+
+def mobi(name, raw, version, fdst=None):
+    packed = b"".join(bytes([len(raw[i:i+8])]) + raw[i:i+8] for i in range(0, len(raw), 8))
+    title = "Книга Kindle".encode()
+    h = bytearray(232 + 16)
+    struct.pack_into(">HHIHHI", h, 0, 2, 0, len(raw), 1, 4096, 0)
+    h[16:20] = b"MOBI"; struct.pack_into(">III", h, 20, 232, 2, 65001); struct.pack_into(">I", h, 36, version)
+    struct.pack_into(">II", h, 84, len(h), len(title))
+    recs = [None, packed]
+    if fdst:
+        struct.pack_into(">I", h, 192, 2)
+        recs.append(b"FDST" + struct.pack(">IIIIII", 12, 2, 0, fdst, fdst, len(raw)))
+    recs[0] = bytes(h) + title
+    head = bytearray(78); head[60:68] = b"BOOKMOBI"; struct.pack_into(">H", head, 76, len(recs))
+    off = 78 + 8 * len(recs); table = b""
+    for i, r in enumerate(recs): table += struct.pack(">II", off, i); off += len(r)
+    open(p(name), "wb").write(bytes(head) + table + b"".join(recs))
+
+mobi("book.mobi", html, 6)
+mobi("book.azw3", html + b"p { color: red }", 8, fdst=len(html))
+
+T = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"'
+z("book.odt", {"content.xml": X + f'<office:document-content {T}><office:body><office:text><text:h>Раз</text:h><text:p>Текст<text:s/>один.</text:p><text:h>Два</text:h><text:p>Текст два.</text:p></office:text></office:body></office:document-content>'})
+open(p("book.html"), "w", encoding="utf-8").write('<!DOCTYPE html><html><head><title>Моя страница</title><script>if (a<b) x()</script></head><body><h2>Раз</h2><p>Один &lt; два.</p><!-- нет --><h2>Два</h2><p>Конец.</p></body></html>')
+rtf = lambda t: "".join(c if ord(c) < 128 else "\\u%d?" % ord(c) for c in t)
+open(p("book.rtf"), "w").write("{\\rtf1\\ansi\\uc1 " + "\\par\n".join(map(rtf, ["Глава 1", "Начало.", "Глава 2", "Конец."])) + "\\par}")

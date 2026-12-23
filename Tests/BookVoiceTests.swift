@@ -81,6 +81,36 @@ final class ParserTests: XCTestCase {
         XCTAssertTrue(b.chapters.flatMap(\.paragraphs).joined(separator: " ").lowercased().contains("проверка"))
     }
 
+    func testGlyphRepair() {
+        XCTAssertEqual(GlyphRepair.fix("теĸст ĸ чаю, мoлoкo, Wi-Fi и SMSка"), "текст к чаю, молоко, Wi-Fi и SMSка")
+        XCTAssertEqual(GlyphRepair.fix("мои\u{306}"), "мой")
+        XCTAssertEqual(GlyphRepair.fix("a cop"), "a cop")
+    }
+
+    func testODT() throws {
+        let b = try book("book.odt")
+        XCTAssertEqual(b.chapters.map(\.title), ["Раз", "Два"])
+        XCTAssertEqual(b.chapters[0].paragraphs, ["Раз", "Текст один."])
+    }
+
+    func testHTML() throws {
+        let b = try book("book.html")
+        XCTAssertEqual(b.title, "Моя страница")
+        XCTAssertEqual(b.chapters.map(\.paragraphs), [["Раз", "Один < два."], ["Два", "Конец."]])
+    }
+
+    func testRTF() throws {
+        let b = try book("book.rtf")
+        XCTAssertEqual(b.chapters.map(\.title), ["Глава 1", "Глава 2"])
+        XCTAssertEqual(b.chapters[1].paragraphs.last, "Конец.")
+    }
+
+    func testAZW3SkipsStyles() throws {
+        let b = try book("book.azw3")
+        XCTAssertEqual(b.chapters.map(\.title), ["Начало", "Конец"])
+        XCTAssertEqual(b.chapters[1].paragraphs, ["Конец", "Последние слова."])
+    }
+
     func testRunningHeadsAndHyphens() {
         var pages = (1...6).map { ["Автор", "строка \($0)", "\($0)"] }
         PDFBook.removeRunningHeads(&pages)

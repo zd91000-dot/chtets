@@ -36,12 +36,16 @@ jobs:
         if: github.job == 'test'
         run: bash scripts/ci_test.sh
       - if: github.job == 'test' && always()
+        run: bash scripts/shot.sh library
+      - if: github.job == 'test' && always()
+        run: bash scripts/shot.sh reader
+      - if: github.job == 'test' && always()
         uses: actions/upload-artifact@v4
         with: { name: "test-output-${{ matrix.os }}", path: out }
   test:
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15-intel, macos-15] }
+      matrix: { os: [macos-15-intel, macos-26] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps: *setup

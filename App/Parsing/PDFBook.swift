@@ -16,7 +16,7 @@ enum PDFBook {
                 var text = page.string ?? ""
                 // Скан без текстового слоя: распознаём изображение страницы.
                 if text.filter(\.isLetter).count < 15 { text = recognize(page) ?? text }
-                pages.append(text.components(separatedBy: .newlines).map(HTMLExtractorText.squash).filter { !$0.isEmpty })
+                pages.append(GlyphRepair.fix(text).components(separatedBy: .newlines).map(HTMLExtractorText.squash).filter { !$0.isEmpty })
             }
             progress(Double(i + 1) / Double(max(1, doc.pageCount)))
         }
@@ -54,7 +54,7 @@ enum PDFBook {
             let n = doc.index(for: page)
             guard n != NSNotFound, n >= 0, n < doc.pageCount else { continue }
             if let last = out.last, last.page >= n { continue }
-            out.append((n, HTMLExtractorText.squash(c.label ?? "Часть \(i + 1)")))
+            out.append((n, HTMLExtractorText.squash(c.label.map(GlyphRepair.fix) ?? "Часть \(i + 1)")))
         }
         return out
     }

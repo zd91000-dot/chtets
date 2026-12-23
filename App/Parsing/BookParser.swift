@@ -125,6 +125,38 @@ enum HTMLExtractorText {
     }
 }
 
+/// PDF часто отдаёт буквы-двойники: «ĸ» вместо «к», латинскую «o» внутри русского слова,
+/// «й» из двух символов. Глазу это незаметно, но голос такие слова читает неправильно.
+enum GlyphRepair {
+    private static let twins: [Character: Character] = [
+        "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у", "k": "к", "ĸ": "к",
+        "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К", "M": "М", "O": "О", "P": "Р", "T": "Т", "X": "Х"
+    ]
+
+    private static func isCyrillic(_ c: Character) -> Bool {
+        c.unicodeScalars.first.map { (0x400...0x4FF).contains($0.value) } ?? false
+    }
+
+    static func fix(_ source: String) -> String {
+        let s = source.precomposedStringWithCanonicalMapping
+        var out = ""
+        var word: [Character] = []
+        func flush() {
+            let foreign = word.filter { !isCyrillic($0) }
+            // Меняем только смешанные слова, где каждая чужая буква имеет двойника.
+            if !foreign.isEmpty, foreign.allSatisfy({ twins[$0] != nil }),
+               foreign.count < word.count || foreign.allSatisfy({ $0 == "ĸ" }) {
+                word = word.map { twins[$0] ?? $0 }
+            }
+            out += String(word)
+            word = []
+        }
+        for c in s { if c.isLetter { word.append(c) } else { flush(); out.append(c) } }
+        flush()
+        return out
+    }
+}
+
 /// Сборка абзацев из строк с переносами.
 enum TextLines {
     static func join(_ lines: [String]) -> String {
