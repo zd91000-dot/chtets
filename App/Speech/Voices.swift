@@ -13,13 +13,21 @@ struct VoiceOption: Identifiable, Equatable {
 enum VoiceCatalog {
     struct Neural { let key, name, detail: String }
 
-    /// Голоса Supertonic. Номера 10-19 получены смешением пар исходных голосов (см. scripts/mix_voices.py).
+    /// Голоса Supertonic. Номера 10-31 получены из исходных десяти (см. scripts/mix_voices.py).
     static let live: [Neural] = {
         let women = ["Анна", "Елена", "Мария", "Ольга", "Софья", "Татьяна", "Наталья", "Вера", "Юлия", "Дарья"]
         let men = ["Александр", "Михаил", "Андрей", "Виктор", "Роман", "Сергей", "Николай", "Павел", "Артём", "Борис"]
         let womenIDs = Array(0...4) + Array(10...14), menIDs = Array(5...9) + Array(15...19)
         return zip(menIDs, men).map { Neural(key: "st\($0)", name: $1, detail: "мужской") }
             + zip(womenIDs, women).map { Neural(key: "st\($0)", name: $1, detail: "женский") }
+    }()
+
+    /// Голоса с самым большим размахом интонации: 12 дополнительных.
+    static let expressive: [Neural] = {
+        let women = ["Алина", "Кира", "Полина", "Ксения", "Вероника", "Маргарита"]
+        let men = ["Максим", "Кирилл", "Игорь", "Григорий", "Леонид", "Фёдор"]
+        return zip(20..., women).map { Neural(key: "st\($0)", name: $1, detail: "женский") }
+            + zip(26..., men).map { Neural(key: "st\($0)", name: $1, detail: "мужской") }
     }()
 
     /// Более простые, зато самые быстрые голоса Piper. Только русский язык.
@@ -34,6 +42,11 @@ enum VoiceCatalog {
 
     static var folder: URL? { Bundle.main.url(forResource: "Voices", withExtension: nil) }
 
+    private static func label(_ key: String) -> String {
+        guard let n = liveNumber(key) else { return "Быстрый голос, " }
+        return n >= 20 || [1, 2, 5].contains(n) ? "Выразительный голос, " : "Живой голос, "
+    }
+
     static func liveNumber(_ key: String) -> Int32? { key.hasPrefix("st") ? Int32(key.dropFirst(2)) : nil }
 
     static func modelFolder(_ key: String) -> URL? {
@@ -44,10 +57,10 @@ enum VoiceCatalog {
     }
 
     static func neural(for language: String) -> [VoiceOption] {
-        let first = liveLanguages.contains(language) ? live : []
+        let first = liveLanguages.contains(language) ? live + expressive : []
         return (first + (language == "ru" ? fast : [])).filter { modelFolder($0.key) != nil }.map {
             VoiceOption(id: "neural:" + $0.key, name: $0.name, language: language,
-                        detail: (liveNumber($0.key) != nil ? "Живой голос, " : "Быстрый голос, ") + $0.detail, kind: .neural, rank: 10)
+                        detail: label($0.key) + $0.detail, kind: .neural, rank: 10)
         }
     }
 
@@ -81,7 +94,7 @@ enum VoiceCatalog {
     }
 
     static func name(_ id: String) -> String {
-        if id.hasPrefix("neural:") { return (live + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
+        if id.hasPrefix("neural:") { return (live + expressive + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
         return AVSpeechSynthesisVoice(identifier: id)?.name ?? "Голос"
     }
 }

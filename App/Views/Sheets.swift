@@ -197,6 +197,7 @@ struct VoicePicker: View {
     private var list: some View {
         let selected = settings.voice(for: language)
         return List {
+                section("С выражением, работают без интернета", all.filter { $0.detail.hasPrefix("Выразительный") }, selected)
                 section("Живые голоса, работают без интернета", all.filter { $0.detail.hasPrefix("Живой") }, selected)
                 section("Быстрые голоса", all.filter { $0.detail.hasPrefix("Быстрый") }, selected)
                 section("Голоса iPhone", all.filter { $0.kind == .system && $0.language == language }, selected)

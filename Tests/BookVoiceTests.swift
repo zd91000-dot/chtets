@@ -140,9 +140,9 @@ final class SpeechTests: XCTestCase {
     }
 
     func testVoices() async throws {
-        XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 24)
-        XCTAssertEqual(Set(VoiceCatalog.live.map(\.key)).count, 20)
-        for (key, lang) in [("st0", "ru"), ("st7", "ru"), ("st10", "ru"), ("st19", "ru"), ("st5", "en"), ("irina", "ru"), ("dmitri", "ru"), ("ruslan", "ru"), ("denis", "ru")] {
+        XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 36)
+        XCTAssertEqual(Set((VoiceCatalog.live + VoiceCatalog.expressive).map(\.key)).count, 32)
+        for (key, lang) in [("st0", "ru"), ("st7", "ru"), ("st10", "ru"), ("st20", "ru"), ("st31", "ru"), ("st5", "en"), ("irina", "ru"), ("dmitri", "ru"), ("ruslan", "ru"), ("denis", "ru")] {
             let text = lang == "ru" ? "Добрый вечер, это проверка голоса." : "Good evening, this is a voice test."
             let made = await NeuralTTS.shared.synthesize(text, voice: key, language: lang, speed: 1, pause: 0)
             let b = try XCTUnwrap(made, key)

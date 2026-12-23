@@ -6,3 +6,4 @@ out/
 *.xcodeproj/
 *.ipa
 App/Info.plist
+Голоса.html
