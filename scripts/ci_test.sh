@@ -16,4 +16,9 @@ xcrun simctl io "$ID" screenshot out/library.png
 xcrun simctl terminate "$ID" app.chtets.reader
 xcrun simctl launch "$ID" app.chtets.reader -openReader; sleep 6
 xcrun simctl io "$ID" screenshot out/reader.png
+# Уменьшенные снимки в сообщениях запуска: их видно без скачивания архива.
+for n in library reader; do
+  sips -s format jpeg -s formatOptions 45 --resampleWidth 420 "out/$n.png" --out "out/$n.jpg" >/dev/null &&
+    echo "::notice title=shot-$n::$(base64 -i "out/$n.jpg" | tr -d '\n')"
+done
 exit $STATUS

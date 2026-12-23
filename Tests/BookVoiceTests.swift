@@ -71,7 +71,9 @@ final class ParserTests: XCTestCase {
 
     func testPDFText() throws {
         let b = try BookParser.parse(data: pdf(asImage: false), ext: "pdf", name: "x") { _ in }
-        XCTAssertTrue(b.chapters.flatMap(\.paragraphs).joined(separator: " ").contains("проверка распознавания"))
+        let text = b.chapters.flatMap(\.paragraphs).joined(separator: " ")
+        let raw = PDFDocument(data: pdf(asImage: false))?.page(at: 0)?.string ?? "nil"
+        XCTAssertTrue(text.contains("проверка распознавания"), "text=\(text.debugDescription) raw=\(raw.debugDescription)")
     }
 
     func testPDFScan() throws {
