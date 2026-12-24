@@ -1,6 +1,7 @@
 import XCTest
 import PDFKit
 import AVFoundation
+import Accelerate
 @testable import BookVoice
 
 final class ParserTests: XCTestCase {
@@ -178,23 +179,81 @@ final class SpeechTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start) / 10, 2)
     }
 
-    /// Знак ударения должен менять звук и у живых, и у быстрых голосов.
-    func testVoicesObeyStress() async throws {
-        func shape(_ word: String, _ voice: String) async throws -> Double {
-            var total = 0.0
-            for _ in 0..<3 {
-                let made = await NeuralTTS.shared.synthesize(word, voice: voice, speed: 1, pause: 0)
-                let b = try XCTUnwrap(made), p = b.floatChannelData![0], step = 256
-                let e = stride(from: 0, to: Int(b.frameLength) - step, by: step).map { i in (i..<(i + step)).reduce(Double(0)) { $0 + Double(p[$1] * p[$1]) } }
-                let sum = e.reduce(0, +)
-                // Центр тяжести громкости: у «му́ка» он ближе к началу слова.
-                total += e.enumerated().reduce(0.0) { $0 + Double($1.offset) * $1.element } / sum / Double(e.count)
+    /// Спектральные признаки звука (MFCC) по кадрам в 10 мс, без тишины по краям.
+    private func features(_ b: AVAudioPCMBuffer) -> [[Double]] {
+        let rate = b.format.sampleRate, x = (0..<Int(b.frameLength)).map { b.floatChannelData![0][$0] }
+        let window = Int(rate * 0.025), hop = Int(rate * 0.01), size = rate > 30000 ? 2048 : 1024
+        let dft = vDSP.DFT(count: size, direction: .forward, transformType: .complexComplex, ofType: Float.self)!
+        let hann = (0..<window).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(window - 1))) }
+        func mel(_ f: Double) -> Double { 2595 * log10(1 + f / 700) }
+        let low = mel(100), step = (mel(7000) - low) / 27, zero = [Float](repeating: 0, count: size)
+        var energy: [Double] = [], bands: [[Double]] = []
+        for start in stride(from: 0, to: x.count - window, by: hop) {
+            let part = zip(x[start..<(start + window)], hann).map { $0 * $1 } + [Float](repeating: 0, count: size - window)
+            let f = dft.transform(real: part, imaginary: zero)
+            let power = (0...(size / 2)).map { Double(f.real[$0] * f.real[$0] + f.imaginary[$0] * f.imaginary[$0]) }
+            energy.append(power.reduce(0, +))
+            var v = [Double](repeating: 0, count: 26)
+            for (i, e) in power.enumerated() {
+                let at = (mel(Double(i) * rate / Double(size)) - low) / step
+                for k in [Int(at.rounded(.down)), Int(at.rounded(.down)) + 1] where (1...26).contains(k) { v[k - 1] += e * max(0, 1 - abs(at - Double(k))) }
             }
-            return total / 3
+            bands.append(v)
         }
-        for voice in ["irina", "st2"] {
-            let first = try await shape("Му\u{301}ка.", voice), second = try await shape("Мука\u{301}.", voice)
-            XCTAssertLessThan(first, second, voice)
+        let top = energy.max() ?? 0
+        guard let first = energy.firstIndex(where: { $0 > top / 1000 }), let last = energy.lastIndex(where: { $0 > top / 1000 }) else { return [] }
+        var out = bands[first...last].map { v in
+            (0..<12).map { c in (0..<26).reduce(0.0) { $0 + log(v[$1] + 1e-6 * top) * cos(Double.pi * (Double($1) + 0.5) * Double(c) / 26) } }
+        }
+        for c in 0..<12 {
+            let mean = out.reduce(0) { $0 + $1[c] } / Double(out.count)
+            let dev = sqrt(out.reduce(0) { $0 + pow($1[c] - mean, 2) } / Double(out.count)) + 1e-6
+            for i in out.indices { out[i][c] = (out[i][c] - mean) / dev * (c == 0 ? 2 : 1) }
+        }
+        return out
+    }
+
+    /// Насколько разным получилось произношение, с поправкой на темп (DTW).
+    private func distance(_ a: [[Double]], _ b: [[Double]]) -> Double {
+        var old = [Double](repeating: 1e9, count: b.count + 1)
+        old[0] = 0
+        for x in a {
+            var new = [Double](repeating: 1e9, count: b.count + 1)
+            for (j, y) in b.enumerated() {
+                var d = 0.0
+                for c in 0..<12 { d += (x[c] - y[c]) * (x[c] - y[c]) }
+                new[j + 1] = sqrt(d) + min(old[j + 1] + 0.5, new[j] + 0.5, old[j])
+            }
+            old = new
+        }
+        return old[b.count] / Double(a.count + b.count)
+    }
+
+    /// Живой голос с ударением на первый слог должен быть ближе к такому же слову быстрого голоса, чем с ударением на второй.
+    /// У быстрых голосов ударение задаётся правилами чтения, поэтому они служат эталоном.
+    func testVoicesObeyStress() async throws {
+        func say(_ word: String, _ voice: String) async throws -> [[Double]] {
+            let made = await NeuralTTS.shared.synthesize(word, voice: voice, speed: 1, pause: 0)
+            return features(try XCTUnwrap(made))
+        }
+        for (one, two) in [("Пи\u{301}ли.", "Пили\u{301}."), ("О\u{301}рган.", "Орга\u{301}н.")] {
+            var first: [[[Double]]] = [], second: [[[Double]]] = []
+            for _ in 0..<2 {
+                first.append(try await say(one, "irina"))
+                second.append(try await say(two, "irina"))
+            }
+            for voice in ["irina", "st2"] {
+                func lean(_ word: String) async throws -> Double {
+                    var sum = 0.0
+                    for _ in 0..<2 {
+                        let x = try await say(word, voice)
+                        sum += first.reduce(0) { $0 + distance(x, $1) } - second.reduce(0) { $0 + distance(x, $1) }
+                    }
+                    return sum
+                }
+                let a = try await lean(one), b = try await lean(two)
+                XCTAssertLessThan(a, b, "\(voice): \(one)")
+            }
         }
     }
 
