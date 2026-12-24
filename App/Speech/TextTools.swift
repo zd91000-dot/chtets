@@ -67,7 +67,7 @@ enum SpokenText {
         for r in rules where !r.from.isEmpty {
             // Заменяем целые слова, чтобы правило не портило другие.
             let p = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: r.from) + #"(?![\p{L}\p{N}])"#
-            t = t.replacingOccurrences(of: p, with: NSRegularExpression.escapedTemplate(for: r.to),
+            t = t.replacingOccurrences(of: p, with: NSRegularExpression.escapedTemplate(for: stressed(r.to)),
                                        options: [.regularExpression, .caseInsensitive])
         }
         t = removeSilentMarks(t)
@@ -77,6 +77,12 @@ enum SpokenText {
             }
         }
         return t
+    }
+
+    /// В словаре ударение удобно писать плюсом перед гласной: «Ал+ёна», «зв+онит».
+    static func stressed(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\+([аоуыэиеяюАОУЫЭИЕЯЮ])"#, with: "$1\u{301}", options: .regularExpression)
+            .replacingOccurrences(of: #"\+([ёЁ])"#, with: "$1", options: .regularExpression)
     }
 
     private static let silent = Set("\"«»„“”‟‹›‚‘`´*_#~^|<>{}[]•●■◆\\\u{2028}\u{FFFC}")

@@ -6,7 +6,7 @@ struct ReaderView: View {
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
 
-    private enum Sheet: String, Identifiable { case contents, voice, speed, look, search, export
+    private enum Sheet: String, Identifiable { case contents, voice, speed, look, search, export, backdrop
         var id: String { rawValue }
     }
     @State private var sheet: Sheet?
@@ -18,7 +18,8 @@ struct ReaderView: View {
         VStack(spacing: 0) {
             topBar
             text
-            PlayerPanel(showVoice: { sheet = .voice }, showSpeed: { sheet = .speed })
+            PlayerPanel(showVoice: { sheet = .voice }, showSpeed: { sheet = .speed },
+                        showBackdrop: { sheet = .backdrop })
         }
         .background(theme.background.ignoresSafeArea())
         .foregroundStyle(theme.text)
@@ -30,13 +31,17 @@ struct ReaderView: View {
             case .speed: SpeedView().presentationDetents([.medium])
             case .look: LookView().presentationDetents([.medium, .large])
             case .search: SearchView()
+            case .backdrop: NavigationStack { BackdropFields().sheetTitle("Фон при чтении") }.presentationDetents([.medium, .large])
             case .export: ExportView().presentationDetents([.medium])
             }
         }
         .alert("Озвучка", isPresented: Binding(get: { player.errorText != nil }, set: { if !$0 { player.errorText = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(player.errorText ?? "") }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = settings.prefs.keepAwake }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = settings.prefs.keepAwake
+            if ProcessInfo.processInfo.arguments.contains("-backdrop") { settings.prefs.backdropOn = true; sheet = .backdrop }
+        }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 
@@ -130,6 +135,7 @@ struct PlayerPanel: View {
     @EnvironmentObject private var settings: AppSettings
     let showVoice: () -> Void
     let showSpeed: () -> Void
+    let showBackdrop: () -> Void
     @State private var dragging: Double?
 
     var body: some View {
@@ -175,6 +181,11 @@ struct PlayerPanel: View {
                     ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { m in Button("\(m) минут") { player.setSleep(.minutes(m)) } }
                 } label: { chipLabel(sleepText, "moon.zzz") }
                     .accessibilityLabel("Таймер сна, \(sleepText)")
+                Button(action: showBackdrop) {
+                    Image(systemName: "music.note").font(.subheadline.weight(.medium)).frame(width: 44, height: 40)
+                        .background(settings.prefs.backdropOn ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.07), in: Capsule())
+                }
+                .accessibilityLabel(settings.prefs.backdropOn ? "Фон при чтении включён" : "Фон при чтении выключен")
             }
         }
         .padding(.horizontal, 20)

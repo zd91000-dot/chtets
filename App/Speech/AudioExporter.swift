@@ -24,6 +24,7 @@ final class AudioExporter: ObservableObject {
         progress = 0
         let voice = settings.voice(for: language)
         let prefs = settings.prefs
+        let knowsYo = chapter.paragraphs.contains(where: Stress.containsYo)
         let name = "\(book) - \(chapter.title)".components(separatedBy: CharacterSet(charactersIn: "/\\:?*\"<>|\n")).joined()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(String(name.prefix(80)) + ".m4a")
         try? FileManager.default.removeItem(at: url)
@@ -37,7 +38,8 @@ final class AudioExporter: ObservableObject {
                     if SpokenText.isSpeakable(text) {
                         if voice.hasPrefix("neural:") {
                             if let b = await NeuralTTS.shared.synthesize(text, voice: String(voice.dropFirst(7)), language: language,
-                                                                         speed: prefs.speed, pause: s.endsParagraph ? 0.45 : 0.2) {
+                                                                         speed: prefs.speed, pause: s.endsParagraph ? 0.45 : 0.2,
+                                                                         stress: prefs.stress, knowsYo: knowsYo) {
                                 try write(b, to: url)
                             }
                         } else {

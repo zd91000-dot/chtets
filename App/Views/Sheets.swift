@@ -149,7 +149,8 @@ final class VoicePreview: ObservableObject {
                 u.pitchMultiplier = Float(prefs.pitch)
                 synth.speak(u)
                 repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while synth.isSpeaking && !Task.isCancelled
-            } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), language: v.language, speed: prefs.speed, pause: 0.2),
+            } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), language: v.language, speed: prefs.speed, pause: 0.2,
+                                                                stress: prefs.stress),
                       !Task.isCancelled {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview.caf")
                 try? FileManager.default.removeItem(at: url)
@@ -197,6 +198,9 @@ struct VoicePicker: View {
     private var list: some View {
         let selected = settings.voice(for: language)
         return List {
+                if language == "ru" {
+                    Section { StressToggle() } footer: { Text("Помогает живым, выразительным и быстрым голосам. Голоса iPhone ставят ударения сами.") }
+                }
                 section("С выражением, работают без интернета", all.filter { $0.detail.hasPrefix("Выразительный") }, selected)
                 section("Живые голоса, работают без интернета", all.filter { $0.detail.hasPrefix("Живой") }, selected)
                 section("Быстрые голоса", all.filter { $0.detail.hasPrefix("Быстрый") }, selected)
@@ -319,6 +323,76 @@ struct LookView: View {
     }
 }
 
+/// Фон под голосом: включение, выбор и громкость.
+struct BackdropFields: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var player: Player
+    @ObservedObject private var backdrop = Backdrop.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Фон при чтении", isOn: Binding(get: { settings.prefs.backdropOn }, set: { on in
+                    settings.prefs.backdropOn = on
+                    apply(sample: on)
+                }))
+                if settings.prefs.backdropOn {
+                    HStack {
+                        Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                        Slider(value: Binding(get: { settings.prefs.backdropVolume }, set: { v in
+                            settings.prefs.backdropVolume = v
+                            backdrop.setVolume(v)
+                        }), in: 0.05...1) { editing in if !editing, !player.isPlaying { apply(sample: true) } }
+                            .accessibilityLabel("Громкость фона")
+                        Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Фон играет только вместе с книгой и замолкает на паузе. Без интернета тоже работает.")
+            }
+            if settings.prefs.backdropOn {
+                group("Музыка", music: true)
+                group("Звуки природы", music: false)
+            }
+        }
+        .onDisappear { if !player.isPlaying { backdrop.stop() } }
+    }
+
+    private func group(_ title: String, music: Bool) -> some View {
+        Section(title) {
+            ForEach(Backdrop.sounds.filter { $0.isMusic == music }) { s in
+                Button {
+                    settings.prefs.backdrop = s.id
+                    apply(sample: true)
+                } label: {
+                    HStack {
+                        Label(s.title, systemImage: s.icon)
+                        Spacer()
+                        if s.id == settings.prefs.backdrop { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(s.id == settings.prefs.backdrop ? .isSelected : [])
+            }
+        }
+    }
+
+    /// Во время чтения меняет фон сразу, на паузе даёт послушать 10 секунд.
+    private func apply(sample: Bool) {
+        if player.isPlaying || !sample { backdrop.follow(settings.prefs, reading: player.isPlaying) }
+        else { backdrop.sample(settings.prefs) }
+    }
+}
+
+struct StressToggle: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var player: Player
+    var body: some View {
+        Toggle("Расставлять ударения", isOn: Binding(get: { settings.prefs.stress }, set: { settings.prefs.stress = $0; player.reloadVoice() }))
+    }
+}
+
 struct ExportView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var settings: AppSettings
@@ -369,6 +443,10 @@ struct SettingsView: View {
                     NavigationLink("Голос для русских книг") { VoicePicker(language: "ru", embedded: true) }
                     NavigationLink("Голос для английских книг") { VoicePicker(language: "en", embedded: true) }
                     NavigationLink("Как добавить ещё голоса") { VoiceHelp() }
+                    StressToggle()
+                    NavigationLink("Фон при чтении") {
+                        BackdropFields().navigationTitle("Фон при чтении").navigationBarTitleDisplayMode(.inline)
+                    }
                 }
                 Section {
                     ForEach(settings.prefs.rules) { r in Text("\(r.from) → \(r.to)") }
@@ -381,7 +459,7 @@ struct SettingsView: View {
                     }
                     .disabled(from.trimmingCharacters(in: .whitespaces).isEmpty)
                 } header: { Text("Словарь произношения") } footer: {
-                    Text("Помогает, если имя или термин звучит неправильно. Например: «США» → «сэ шэ а».")
+                    Text("Помогает, если имя или термин звучит неправильно. Например: «США» → «сэ шэ а». Чтобы исправить ударение, поставьте плюс перед гласной: «Лоскутово» → «Лоскут+ово».")
                 }
                 LookFields()
                 Section { Text("Книги хранятся только на этом iPhone. Озвучка работает без интернета.").foregroundStyle(.secondary) }

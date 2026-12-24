@@ -38,6 +38,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
     private var sleepTask: Task<Void, Never>?
     private var offsets: [Int] = [0]
     private var artwork: MPMediaItemArtwork?
+    private var knowsYo = false
 
     init(library: Library, settings: AppSettings) {
         self.library = library
@@ -76,6 +77,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
         if book?.id == meta.id { return }
         stopAudio()
         isPlaying = false
+        Backdrop.shared.follow(settings.prefs, reading: false)
         setSleep(.off)
         guard let content = library.content(of: meta) else { errorText = "Не удалось открыть текст книги."; return }
         book = meta
@@ -97,6 +99,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
     private func load(chapter: Int, sentence: Int) {
         chapterIndex = max(0, chapter)
         sentences = SentenceSplitter.split(chapters[chapterIndex].paragraphs)
+        knowsYo = chapters[chapterIndex].paragraphs.contains(where: Stress.containsYo)
         offsets = [0]
         for s in sentences { offsets.append(offsets.last! + s.range.length) }
         sentenceIndex = max(0, min(sentence, sentences.count - 1))
@@ -166,6 +169,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
     func pause() {
         stopAudio()
         isPlaying = false
+        Backdrop.shared.follow(settings.prefs, reading: false)
         savePosition()
         updateNowPlaying()
     }
@@ -181,6 +185,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
         session += 1
         isPlaying = true
         nextToQueue = sentenceIndex
+        Backdrop.shared.follow(settings.prefs, reading: true)
         if voiceID.hasPrefix("neural:") { startNeural(key: String(voiceID.dropFirst(7))) } else { topUpSystem() }
         updateNowPlaying()
     }
@@ -263,7 +268,8 @@ final class Player: NSObject, ObservableObject, AudioSource {
                 let text = self.spoken(s)
                 guard SpokenText.isSpeakable(text) else { continue }
                 let buffer = await NeuralTTS.shared.synthesize(text, voice: key, language: self.language, speed: speed,
-                                                               pause: s.endsParagraph ? 0.45 : 0.2)
+                                                               pause: s.endsParagraph ? 0.45 : 0.2,
+                                                               stress: self.settings.prefs.stress, knowsYo: self.knowsYo)
                 guard self.session == token else { return }
                 guard let buffer else {
                     failures += 1

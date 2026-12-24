@@ -11,9 +11,13 @@ final class NeuralTTS: @unchecked Sendable {
     private var loaded = ""
 
     /// nil, если модель не загрузилась или текст нельзя произнести.
-    func synthesize(_ text: String, voice key: String, language: String = "ru", speed: Double, pause: Double) async -> AVAudioPCMBuffer? {
+    func synthesize(_ text: String, voice key: String, language: String = "ru", speed: Double, pause: Double,
+                    stress: Bool = true, knowsYo: Bool = false) async -> AVAudioPCMBuffer? {
         await withCheckedContinuation { (c: CheckedContinuation<AVAudioPCMBuffer?, Never>) in
-            queue.async { c.resume(returning: self.run(text, key: key, language: language, speed: speed, pause: pause)) }
+            queue.async {
+                let marked = stress && language == "ru" ? Stress.shared.apply(text, knowsYo: knowsYo) : text
+                c.resume(returning: self.run(marked, key: key, language: language, speed: speed, pause: pause))
+            }
         }
     }
 

@@ -56,6 +56,11 @@ struct Prefs: Codable, Equatable {
     var keepAwake = false
     var rules: [PronunciationRule] = []
     var sort = "recent"
+    /// Расставлять ударения для нейроголосов.
+    var stress = true
+    var backdropOn = false
+    var backdrop = "piano"
+    var backdropVolume = 0.35
 }
 
 @MainActor

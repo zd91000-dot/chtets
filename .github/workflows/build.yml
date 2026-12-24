@@ -17,6 +17,8 @@ jobs:
         with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh', 'scripts/mix_voices.py') }}" }
       - if: steps.vendor.outputs.cache-hit != 'true'
         run: bash scripts/fetch_vendor.sh
+      # Правила чтения быстрых голосов с поддержкой знака ударения.
+      - run: cp Stress/ru_dict Vendor/Voices/espeak-ng-data/ru_dict
       - run: python3 scripts/make_fixtures.py && brew install --quiet xcodegen && xcodegen generate
       - name: Сборка IPA
         if: github.job == 'ipa'
@@ -26,7 +28,7 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E 'error:|warning: .*App/|BUILD' || true
           grep -q 'BUILD SUCCEEDED' build.log || { bash scripts/annotate.sh build.log; exit 1; }
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/BookVoice.app Payload/
-          test -f Payload/BookVoice.app/Voices/supertonic/voice.bin && ls Payload/BookVoice.app/Frameworks
+          test -f Payload/BookVoice.app/Voices/supertonic/voice.bin && test -f Payload/BookVoice.app/Stress/model.bin && test -f Payload/BookVoice.app/Backdrops/rain.m4a && ls Payload/BookVoice.app/Frameworks
           zip -qry Chtets.ipa Payload
           ls -lh Chtets.ipa
       - if: github.job == 'ipa'
@@ -39,6 +41,8 @@ jobs:
         run: bash scripts/shot.sh library
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh reader
+      - if: github.job == 'test' && always()
+        run: bash scripts/shot.sh backdrop
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh music
       - if: github.job == 'test' && always()

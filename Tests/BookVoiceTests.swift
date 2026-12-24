@@ -139,6 +139,61 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(SpokenText.prepare("В США и т. д.", language: "ru", rules: r), "В сэ шэ а и так далее")
     }
 
+    func testStressPlusInDictionary() {
+        let r = [PronunciationRule(from: "Лоскутово", to: "Лоскут+ово")]
+        XCTAssertEqual(SpokenText.prepare("Лоскутово, 2+2", language: "ru", rules: r), "Лоскуто\u{301}во, 2+2")
+        XCTAssertEqual(Stress.shared.apply("Лоскуто\u{301}во"), "Лоскуто\u{301}во")
+    }
+
+    /// Ответы получены исходной программой Silero Stress.
+    func testStressMatchesOriginal() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "stress", withExtension: "json"))
+        let samples = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url))
+        XCTAssertGreaterThan(samples.count, 20)
+        for s in samples {
+            let want = s[1].replacingOccurrences(of: #"\+([ёЁ])"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: #"\+(.)"#, with: "$1\u{301}", options: .regularExpression)
+            XCTAssertEqual(Array(Stress.shared.apply(s[0]).unicodeScalars), Array(want.unicodeScalars), "\(Stress.shared.apply(s[0])) вместо \(want)")
+        }
+    }
+
+    func testStressCorrections() {
+        for (t, want) in [("Все молчали.", "Все молча\u{301}ли."), ("Её глаза блестели.", "Её глаза\u{301} блесте\u{301}ли."), ("Он выпил воды.", "Он вы\u{301}пил воды\u{301}.")] {
+            XCTAssertEqual(Array(Stress.shared.apply(t).unicodeScalars), Array(want.unicodeScalars), Stress.shared.apply(t))
+        }
+        XCTAssertTrue(Stress.shared.apply("Все хорошо.").hasPrefix("Всё"))
+        XCTAssertTrue(Stress.shared.apply("Все хорошо.", knowsYo: true).hasPrefix("Все"))
+        XCTAssertTrue(Stress.containsYo("Вот и всё."))
+        XCTAssertFalse(Stress.containsYo("Всёдорожник"))
+    }
+
+    func testStressIsFast() {
+        _ = Stress.shared.apply("Замок.")
+        let start = Date()
+        for _ in 0..<10 { _ = Stress.shared.apply("Старинный замок возвышался над рекой, а ворота были закрыты на тяжёлый замок.") }
+        XCTAssertLessThan(Date().timeIntervalSince(start) / 10, 2)
+    }
+
+    /// Знак ударения должен менять звук и у живых, и у быстрых голосов.
+    func testVoicesObeyStress() async throws {
+        func shape(_ word: String, _ voice: String) async throws -> Double {
+            var total = 0.0
+            for _ in 0..<3 {
+                let made = await NeuralTTS.shared.synthesize(word, voice: voice, speed: 1, pause: 0)
+                let b = try XCTUnwrap(made), p = b.floatChannelData![0], step = 256
+                let e = stride(from: 0, to: Int(b.frameLength) - step, by: step).map { i in (i..<(i + step)).reduce(Double(0)) { $0 + Double(p[$1] * p[$1]) } }
+                let sum = e.reduce(0, +)
+                // Центр тяжести громкости: у «му́ка» он ближе к началу слова.
+                total += e.enumerated().reduce(0.0) { $0 + Double($1.offset) * $1.element } / sum / Double(e.count)
+            }
+            return total / 3
+        }
+        for voice in ["irina", "st2"] {
+            let first = try await shape("Му\u{301}ка.", voice), second = try await shape("Мука\u{301}.", voice)
+            XCTAssertLessThan(first, second, voice)
+        }
+    }
+
     func testVoices() async throws {
         XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 36)
         XCTAssertEqual(Set((VoiceCatalog.live + VoiceCatalog.expressive).map(\.key)).count, 32)
@@ -202,6 +257,38 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(library.books[0].progress, 1, accuracy: 0.001)
         library.saveNow()
         XCTAssertEqual(Library(root: dir).books.first?.position, library.books[0].position)
+    }
+
+    func testBackdropFollowsReading() async throws {
+        for s in Backdrop.sounds { XCTAssertNotNil(Backdrop.url(s.id), s.id) }
+        XCTAssertEqual(Backdrop.gain(1), 1)
+        try AVAudioSession.sharedInstance().setCategory(.playback)
+        try AVAudioSession.sharedInstance().setActive(true)
+        let b = Backdrop.shared
+        var prefs = Prefs()
+        b.follow(prefs, reading: true)
+        XCTAssertNil(b.playing, "По умолчанию фон выключен")
+        prefs.backdropOn = true
+        b.follow(prefs, reading: true)
+        XCTAssertEqual(b.playing, "piano")
+        let first = try XCTUnwrap(b.current)
+        XCTAssertTrue(first.isPlaying)
+        b.follow(prefs, reading: true)
+        XCTAssertTrue(b.current === first, "Перемотка не должна начинать музыку заново")
+        // Конец записи: следующая копия подхватывает звук.
+        first.currentTime = first.duration - 3
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertFalse(b.current === first)
+        XCTAssertEqual(b.current?.isPlaying, true)
+        prefs.backdrop = "rain"
+        b.follow(prefs, reading: true)
+        XCTAssertEqual(b.playing, "rain")
+        let rain = b.current
+        b.follow(prefs, reading: false)
+        XCTAssertNil(b.playing)
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(rain?.isPlaying, false)
+        XCTAssertFalse(first.isPlaying)
     }
 
     func testBookmarksAndSeek() throws {
