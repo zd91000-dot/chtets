@@ -23,6 +23,7 @@ final class Downloads: NSObject, ObservableObject {
     private var session: URLSession!
     private var shown: [UUID: Date] = [:]
     private var savingNow = 0
+    private var tries: [UUID: Int] = [:]
     private var eventsDone = false
 
     init(music: MusicLibrary, background: Bool = true) {
@@ -88,7 +89,23 @@ final class Downloads: NSObject, ObservableObject {
         } else { items.append(Item(track: t, state: state)) }
     }
 
+    /// Сервер ответил «слишком часто»: ждём и пробуем снова, не беспокоя пользователя.
+    private func retry(_ t: Track, _ request: URLRequest?, _ response: HTTPURLResponse?) {
+        let n = (tries[t.id] ?? 0) + 1
+        tries[t.id] = n
+        guard n < 6, let request else { tries[t.id] = nil; set(t, .failed("Сервер занят. Попробуйте позже.")); return }
+        set(t, .waiting)
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(WebMusic.pause(response, attempt: n) * 1_000_000_000))
+            guard item(t.id) != nil else { return } // загрузку отменили
+            let task = session.downloadTask(with: request)
+            task.taskDescription = (try? JSONEncoder().encode(t)).map { String(decoding: $0, as: UTF8.self) }
+            task.resume()
+        }
+    }
+
     private func save(_ file: URL, _ t: Track) {
+        tries[t.id] = nil
         savingNow += 1
         set(t, .saving)
         Task {
@@ -137,6 +154,11 @@ extension Downloads: URLSessionDownloadDelegate {
         guard let t = Self.track(downloadTask) else { return }
         let response = downloadTask.response as? HTTPURLResponse
         let code = response?.statusCode ?? 0
+        if code == 429 || code == 503 {
+            let request = downloadTask.originalRequest
+            MainActor.assumeIsolated { if self.item(t.id) != nil { self.retry(t, request, response) } }
+            return
+        }
         let type = response?.mimeType?.lowercased() ?? ""
         // Файл исчезнет сразу после выхода отсюда, поэтому переносим его немедленно.
         let ext = Self.fileExtension(suggested: response?.suggestedFilename, url: downloadTask.originalRequest?.url, format: t.format)

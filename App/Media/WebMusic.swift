@@ -330,6 +330,53 @@ enum WebMusic {
         }
     }
 
+    // MARK: Песня одним запросом
+
+    /// Викисклад ограничивает частоту запросов, а плеер делает их несколько подряд. Такую песню берём целиком.
+    static func needsWholeFile(_ t: Track) -> Bool { t.web?.source == WebSource.commons.title }
+
+    static func cacheFile(_ t: Track) -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("WebSongs", isDirectory: true)
+        return dir.appendingPathComponent(t.id.uuidString + "." + t.format.lowercased())
+    }
+
+    /// Сервер просит подождать: сколько секунд, он пишет в ответе.
+    static func pause(_ response: HTTPURLResponse?, attempt: Int) -> Double {
+        let asked: Double = Double(response?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
+        return min(max(asked, Double(attempt) * 1.5), 15)
+    }
+
+    static func fetchWhole(_ t: Track) async throws -> URL {
+        let target = cacheFile(t)
+        if FileManager.default.fileExists(atPath: target.path) { return target }
+        guard let link = URL(string: t.web?.stream ?? "") else { throw URLError(.badURL) }
+        var r = URLRequest(url: link, timeoutInterval: 30)
+        r.setValue("Tembr/2.2", forHTTPHeaderField: "User-Agent")
+        for attempt in 1...5 {
+            let (file, response) = try await URLSession.shared.download(for: r)
+            let http = response as? HTTPURLResponse
+            if http?.statusCode == 200 {
+                let dir = target.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: file, to: target)
+                trim(dir)
+                return target
+            }
+            try? FileManager.default.removeItem(at: file)
+            guard http?.statusCode == 429 || http?.statusCode == 503 else { break }
+            try await Task.sleep(nanoseconds: UInt64(pause(http, attempt: attempt) * 1_000_000_000))
+        }
+        throw URLError(.badServerResponse)
+    }
+
+    /// Держим не больше 30 последних песен.
+    private static func trim(_ dir: URL) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast }
+        for old in files.sorted(by: { date($0) > date($1) }).dropFirst(30) { try? FileManager.default.removeItem(at: old) }
+    }
+
     // MARK: Ссылки
 
     enum Link { case song(Track), album(String) }

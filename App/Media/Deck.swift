@@ -53,6 +53,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     /// Сколько раз подряд обрывалась песня из интернета.
     private var drops = 0
     private var askedCover: UUID?
+    private var fetching: Task<Void, Never>?
     private var isWeb: Bool { track?.isOnline ?? false }
     /// Журнал состояний движка для тестов.
     private(set) var trace: [String] = []
@@ -167,6 +168,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private func begin(at seconds: Double) {
         guard let item else { return }
         poll?.cancel()
+        fetching?.cancel()
         renew()
         onAir = ""
         time = seconds
@@ -178,7 +180,12 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             let t = music.track(chosen.id) ?? chosen
             if t.isOnline {
                 guard !(prefs.webWifiOnly && expensive) else { fail("В настройках музыки включено «Только через Wi-Fi»."); return }
-                guard let url = URL(string: t.web?.stream ?? "") else { fail("Неверный адрес песни."); return }
+                guard let link = URL(string: t.web?.stream ?? "") else { fail("Неверный адрес песни."); return }
+                var url = link
+                if WebMusic.needsWholeFile(t) {
+                    url = WebMusic.cacheFile(t)
+                    guard FileManager.default.fileExists(atPath: url.path) else { fetch(t, from: seconds); return }
+                }
                 media = VLCMedia(url: url)
                 media.addOption(":network-caching=3000")
                 // Викисклад ограничивает безымянные плееры, поэтому представляемся своим именем.
@@ -217,6 +224,25 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         pendingSeek = seconds
         startPolling()
         updateNowPlaying()
+    }
+
+    /// Скачивает песню во временную папку и сразу включает её.
+    private func fetch(_ t: Track, from seconds: Double) {
+        duration = t.duration
+        AudioHub.shared.take(self, kind: .deck)
+        isActive = true
+        isBuffering = true
+        updateNowPlaying()
+        let app = UIApplication.shared
+        var pass = UIBackgroundTaskIdentifier.invalid
+        pass = app.beginBackgroundTask { app.endBackgroundTask(pass) }
+        fetching = Task {
+            let file = try? await WebMusic.fetchWhole(t)
+            if !Task.isCancelled, isActive, track?.id == t.id {
+                if file != nil { begin(at: seconds) } else { fail("Песня не загрузилась из интернета. Попробуйте ещё раз чуть позже.") }
+            }
+            app.endBackgroundTask(pass)
+        }
     }
 
     private func fail(_ text: String) {

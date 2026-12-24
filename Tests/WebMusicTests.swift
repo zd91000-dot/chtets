@@ -23,6 +23,16 @@ final class MiniServer {
     func stop() { listener.cancel() }
     func link(_ name: String) -> String { "http://127.0.0.1:\(port)/\(name)" }
 
+    private static let lock = NSLock()
+    private static var asked: [String: Int] = [:]
+    /// Первые два запроса такой сервер отклоняет, как это делает перегруженный Викисклад.
+    private static func isBusy(_ name: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        asked[name, default: 0] += 1
+        return asked[name]! <= 2
+    }
+
     private static func serve(_ c: NWConnection, _ files: [String: Data]) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
             let text = String(decoding: data ?? Data(), as: UTF8.self)
@@ -31,6 +41,11 @@ final class MiniServer {
             let name: String = first.count > 1 ? String(first[1].dropFirst()) : ""
             var head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             var body = Data()
+            if name.hasPrefix("busy"), MiniServer.isBusy(name) {
+                head = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                c.send(content: Data(head.utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                return
+            }
             if let file = files[name] {
                 var from = 0
                 if let range = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
@@ -206,6 +221,30 @@ final class WebMusicTests: XCTestCase {
         XCTAssertFalse(deck.isActive, log)
         XCTAssertGreaterThan(reached["Первая"] ?? 0, 2.5, log)
         XCTAssertGreaterThan(reached["Вторая"] ?? 0, 2.5, log)
+    }
+
+    func testBusyServer() async throws {
+        let song = try audio("mp3", long: true)
+        let server = try MiniServer(files: ["busy1.mp3": song, "busy2.mp3": song])
+        defer { server.stop() }
+        let lib = MusicLibrary(root: root)
+        let downloads = Downloads(music: lib, background: false)
+        let first = online(server.link("busy1.mp3"), "Загрузка")
+        downloads.start(first, prefs: MediaPrefs())
+        for _ in 0..<200 where downloads.active > 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(lib.track(first.id)?.isOnline, false)
+        XCTAssertTrue(downloads.items.isEmpty)
+        var second = online(server.link("busy2.mp3"), "Воспроизведение")
+        second.web?.source = WebSource.commons.title
+        let deck = Deck(music: lib, radio: RadioStore())
+        deck.prefs = MediaPrefs()
+        deck.play(second, in: [second])
+        XCTAssertTrue(deck.isActive)
+        for _ in 0..<200 where deck.time < 1 && deck.errorText == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertNil(deck.errorText)
+        XCTAssertGreaterThanOrEqual(deck.time, 1)
+        deck.pause()
+        try? FileManager.default.removeItem(at: WebMusic.cacheFile(second))
     }
 
     func testDownload() async throws {
