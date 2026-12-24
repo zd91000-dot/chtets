@@ -50,6 +50,10 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     /// Движок уже начал играть. Время для этого не годится: на коротких файлах VLC может его не сообщить.
     private var heard = false
     private var restarted = false
+    /// Сколько раз подряд обрывалась песня из интернета.
+    private var drops = 0
+    private var askedCover: UUID?
+    private var isWeb: Bool { track?.isOnline ?? false }
     /// Журнал состояний движка для тестов.
     private(set) var trace: [String] = []
     private func note(_ s: String) {
@@ -154,6 +158,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         item = new
         retries = 0
         restarted = false
+        drops = 0
         note(new.label)
         begin(at: 0)
         if case .track(let t) = new { music.countPlay(t.id) }
@@ -168,10 +173,19 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         retryAt = nil
         let media: VLCMedia
         switch item {
-        case .track(let t):
-            let url = music.url(t)
-            guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }
-            media = VLCMedia(url: url)
+        case .track(let chosen):
+            // Песню могли скачать, пока она стояла в очереди: тогда играем файл с телефона.
+            let t = music.track(chosen.id) ?? chosen
+            if t.isOnline {
+                guard !(prefs.webWifiOnly && expensive) else { fail("В настройках музыки включено «Только через Wi-Fi»."); return }
+                guard let url = URL(string: t.web?.stream ?? "") else { fail("Неверный адрес песни."); return }
+                media = VLCMedia(url: url)
+                media.addOption(":network-caching=3000")
+            } else {
+                let url = music.url(t)
+                guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }
+                media = VLCMedia(url: url)
+            }
             duration = t.duration
         case .station(let s):
             guard let url = URL(string: s.url) else { fail("Неверный адрес станции."); return }
@@ -308,7 +322,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private func tick() {
         guard isActive else { return }
         if let at = retryAt {
-            if Date() >= at { begin(at: 0) }
+            if Date() >= at { begin(at: canSeek ? time : 0) }
             return
         }
         let state = vlc.state
@@ -321,23 +335,29 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         silentTicks = !heard || vlc.isPlaying || state == .paused ? 0 : silentTicks + 1
         if state == .ended || silentTicks > 6 || (state == .stopped && heard) {
             if station != nil { reconnect() }
+            else if isWeb, duration > 0, time < duration - 8, resumeWeb() { return }
             else if sleep == .endOfChapter { setSleep(.off); finish() }
             else { step(1, manual: false) }
             return
         }
         if state == .error {
-            if station != nil { reconnect() } else { fail("Не удалось воспроизвести файл.") }
+            if station != nil { reconnect() }
+            else if isWeb { if !resumeWeb() { fail("Песня не загрузилась из интернета. Проверьте связь или выберите другую.") } }
+            else { fail("Не удалось воспроизвести файл.") }
             return
         }
-        if !heard, station == nil, !restarted, Date().timeIntervalSince(waitingSince) > 4 {
+        if !heard, station == nil, !isWeb, !restarted, Date().timeIntervalSince(waitingSince) > 4 {
             restarted = true
             note("restart")
             begin(at: time)
             return
         }
         // Файл или станция так и не зазвучали: не ждём бесконечно.
-        if station == nil ? !heard : isBuffering, Date().timeIntervalSince(waitingSince) > (station == nil ? 12 : 20 + prefs.radioBuffer) {
-            if station != nil { reconnect() } else { vlc.stop(); started = false; fail("Не удалось воспроизвести файл.") }
+        let limit: Double = station != nil ? 20 + prefs.radioBuffer : (isWeb ? 30 : 12)
+        if station == nil ? !heard : isBuffering, Date().timeIntervalSince(waitingSince) > limit {
+            if station != nil { reconnect() }
+            else if isWeb { vlc.stop(); started = false; fail("Песня не загрузилась из интернета. Проверьте связь или выберите другую.") }
+            else { vlc.stop(); started = false; fail("Не удалось воспроизвести файл.") }
             return
         }
         let ms = Double(vlc.time.intValue) / 1000
@@ -355,6 +375,16 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             if airHistory.count > 30 { airHistory.removeLast() }
             updateNowPlaying()
         }
+    }
+
+    /// Связь оборвалась посреди песни: продолжаем с того же места, но не больше трёх раз.
+    private func resumeWeb() -> Bool {
+        guard drops < 3 else { return false }
+        drops += 1
+        isBuffering = true
+        silentTicks = 0
+        retryAt = Date().addingTimeInterval(Double(drops))
+        return true
     }
 
     private func reconnect() {
@@ -393,22 +423,34 @@ final class Deck: NSObject, ObservableObject, AudioSource {
 
     // MARK: Последняя песня и экран блокировки
 
-    private struct Last: Codable { var track: UUID?; var station: Station?; var time = 0.0; var queue: [UUID] = [] }
+    private struct Last: Codable { var track: UUID?; var station: Station?; var time = 0.0; var queue: [UUID] = []; var web: [Track]? }
 
     func remember() {
         guard item != nil else { return }
-        Stored.save(Last(track: track?.id, station: station, time: time, queue: queue.map(\.id)), "mediaLast")
+        // Песни из интернета, которых нет в медиатеке, запоминаем целиком.
+        let web = queue.filter { $0.isOnline && music.track($0.id) == nil }
+        Stored.save(Last(track: track?.id, station: station, time: time, queue: queue.map(\.id), web: Array(web.prefix(200))), "mediaLast")
     }
 
     private func restore() {
         let last = Stored.load("mediaLast", fallback: Last())
         if let s = last.station { item = .station(s) }
-        else if let id = last.track, let t = music.tracks.first(where: { $0.id == id }) {
-            queue = last.queue.compactMap { q in music.tracks.first { $0.id == q } }
+        else if let id = last.track, let t = music.track(id) ?? last.web?.first(where: { $0.id == id }) {
+            queue = last.queue.compactMap { q in music.track(q) ?? last.web?.first { $0.id == q } }
             order = queue
             item = .track(t)
             time = last.time
             duration = t.duration
+        }
+    }
+
+    private func loadCover(_ t: Track) {
+        guard askedCover != t.id, let url = URL(string: t.web?.cover ?? "") else { return }
+        askedCover = t.id
+        Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url), let i = UIImage(data: data) else { return }
+            music.keepCover(i, for: t.id)
+            if track?.id == t.id { updateNowPlaying() }
         }
     }
 
@@ -421,7 +463,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             info[MPMediaItemPropertyAlbumTitle] = t.album
             info[MPMediaItemPropertyPlaybackDuration] = duration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-            if let i = music.cover(t) { info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: i.size) { _ in i } }
+            if let i = music.cover(t) { info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: i.size) { _ in i } } else { loadCover(t) }
         } else if let s = station {
             info[MPMediaItemPropertyTitle] = onAir.isEmpty ? s.name : onAir
             info[MPMediaItemPropertyArtist] = s.name

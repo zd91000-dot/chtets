@@ -8,6 +8,8 @@ struct BookVoiceApp: App {
     @StateObject private var deck: Deck
     @StateObject private var music: MusicLibrary
     @StateObject private var radio: RadioStore
+    @StateObject private var downloads: Downloads
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var router = Router()
     @Environment(\.scenePhase) private var phase
 
@@ -18,6 +20,7 @@ struct BookVoiceApp: App {
         _player = StateObject(wrappedValue: Player(library: l, settings: s))
         let m = MusicLibrary(), r = RadioStore()
         _music = StateObject(wrappedValue: m)
+        _downloads = StateObject(wrappedValue: Downloads(music: m))
         _radio = StateObject(wrappedValue: r)
         _deck = StateObject(wrappedValue: Deck(music: m, radio: r))
         if !UserDefaults.standard.bool(forKey: "sampleAdded") {
@@ -35,6 +38,7 @@ struct BookVoiceApp: App {
                 .environmentObject(deck)
                 .environmentObject(music)
                 .environmentObject(radio)
+                .environmentObject(downloads)
                 .environmentObject(router)
                 .tint(.indigo)
                 .onOpenURL { url in

@@ -13,7 +13,10 @@ struct Track: Codable, Identifiable, Equatable, Hashable {
     var added = Date()
     var favorite = false
     var plays = 0
+    /// Откуда песня взята. Если файла на телефоне нет (file пустой), она играет из интернета.
+    var web: WebInfo?
 
+    var isOnline: Bool { file.isEmpty }
     var artistName: String { artist.isEmpty ? "Неизвестный исполнитель" : artist }
     var albumName: String { album.isEmpty ? "Без альбома" : album }
     static let lossless: Set<String> = ["FLAC", "ALAC", "WAV", "AIFF", "AIF", "APE", "WV", "TTA", "DSF", "DFF", "CAF"]
@@ -21,8 +24,22 @@ struct Track: Codable, Identifiable, Equatable, Hashable {
         var parts = [format]
         if sampleRate > 0 { parts.append(String(format: "%g кГц", Double(sampleRate) / 1000).replacingOccurrences(of: ".", with: ",")) }
         if Self.lossless.contains(format) { parts.append("без потерь") }
+        if isOnline { parts.append("из интернета") }
         return parts.joined(separator: ", ")
     }
+}
+
+/// Адреса и сведения о песне из интернет-каталога.
+struct WebInfo: Codable, Equatable, Hashable {
+    var source: String
+    var stream: String
+    /// Пусто, если автор не разрешил скачивание.
+    var download = ""
+    /// Файл без потерь, если каталог его хранит.
+    var lossless = ""
+    var cover = ""
+    var license = ""
+    var page = ""
 }
 
 struct Playlist: Codable, Identifiable, Equatable {
@@ -84,6 +101,9 @@ struct MediaPrefs: Codable, Equatable {
     var pauseOnUnplug = true
     var matchSampleRate = true
     var trackSort = "title"
+    var webSource = ""
+    var webLossless = false
+    var webWifiOnly = false
     var radioBuffer = 3.0
     var radioReconnect = true
     var radioWifiOnly = false

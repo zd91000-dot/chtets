@@ -35,6 +35,7 @@ struct DeckView: View {
                     DeckArt(size: min(g.size.width - 80, g.size.height * 0.4))
                         .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
                     heading
+                    if let t = deck.track, let web = t.web, t.isOnline { online(t, web) }
                     if deck.canSeek { slider }
                     controls
                     options
@@ -72,10 +73,20 @@ struct DeckView: View {
             }
             Spacer(minLength: 8)
             if let t = deck.track {
-                icon(t.favorite ? "heart.fill" : "heart", t.favorite ? "Убрать из избранного" : "В избранное") { music.toggleFavorite(t.id) }
+                icon(t.favorite ? "heart.fill" : "heart", t.favorite ? "Убрать из избранного" : "В избранное") { music.addOnline(t); music.toggleFavorite(t.id) }
             } else if let s = deck.station {
                 icon(radio.isFavorite(s) ? "heart.fill" : "heart", radio.isFavorite(s) ? "Убрать из избранного" : "В избранное") { radio.toggle(s) }
             }
+        }
+    }
+
+    private func online(_ t: Track, _ web: WebInfo) -> some View {
+        HStack {
+            Label(web.license.isEmpty || web.license.hasPrefix("http") ? web.source : "\(web.source), \(web.license)", systemImage: "globe")
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Spacer()
+            if !Downloads.canDownload(t) { Text("Автор разрешил только слушать").font(.caption).foregroundStyle(.secondary) }
+            DownloadButton(track: t)
         }
     }
 
@@ -255,6 +266,12 @@ struct MediaSettings: View {
                     }
                     Toggle("Перемешивать", isOn: Binding(get: { deck.prefs.shuffle }, set: { deck.setShuffle($0) }))
                 }
+            }
+            if !isRadio {
+                Section {
+                    Toggle("Скачивать без потерь, если есть", isOn: $deck.prefs.webLossless)
+                    Toggle("Только через Wi-Fi", isOn: $deck.prefs.webWifiOnly)
+                } header: { Text("Музыка из интернета") } footer: { Text("Файлы без потерь (FLAC, WAV) в несколько раз больше, чем MP3. Они есть в основном в Архиве Интернета.") }
             }
             Section("Удобство") {
                 Toggle("Плавно затихать по таймеру сна", isOn: $deck.prefs.fadeOnSleep)

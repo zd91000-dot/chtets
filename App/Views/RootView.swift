@@ -25,7 +25,7 @@ struct RootView: View {
         .onAppear {
             // Аргументы нужны для снимков экрана при автоматической сборке.
             let args = ProcessInfo.processInfo.arguments
-            if args.contains("-music") { router.tab = 1 }
+            if args.contains("-music") || args.contains("-web") || args.contains("-webSearch") { router.tab = 1 }
             if args.contains("-radio") { router.tab = 2 }
         }
     }
@@ -89,6 +89,7 @@ struct TrackArt: View {
     var body: some View {
         Group {
             if let i = music.cover(track) { Image(uiImage: i).resizable().scaledToFill() }
+            else if let link = track.web?.cover, !link.isEmpty { WebArt(link: link, size: size) }
             else {
                 ZStack {
                     Color(.tertiarySystemFill)

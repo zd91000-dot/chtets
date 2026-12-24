@@ -5,7 +5,7 @@ import MobileVLCKit
 
 @MainActor
 final class MusicLibrary: ObservableObject {
-    static let extensions: Set<String> = [
+    nonisolated static let extensions: Set<String> = [
         "mp3", "mp2", "m4a", "m4b", "m4r", "aac", "alac", "flac", "wav", "wave", "aif", "aiff", "aifc", "caf", "ogg", "oga",
         "opus", "spx", "wma", "ape", "wv", "tta", "dsf", "dff", "mka", "mpc", "ac3", "eac3", "dts", "amr", "au", "snd", "weba"
     ]
@@ -42,6 +42,9 @@ final class MusicLibrary: ObservableObject {
         return i
     }
 
+    /// Обложка песни из интернета, пока её файла нет на телефоне.
+    func keepCover(_ i: UIImage, for id: UUID) { covers.setObject(i, forKey: id.uuidString as NSString) }
+
     private func save() {
         if let d = try? JSONEncoder().encode(Disk(tracks: tracks, playlists: playlists)) {
             try? d.write(to: root.appendingPathComponent("music.json"), options: .atomic)
@@ -61,9 +64,22 @@ final class MusicLibrary: ObservableObject {
         save()
     }
 
+    func track(_ id: UUID) -> Track? { tracks.first { $0.id == id } }
+
+    /// Сохраняет песню в медиатеке без скачивания: она будет играть из интернета.
+    func addOnline(_ t: Track) {
+        guard t.web != nil, track(t.id) == nil else { return }
+        var copy = t
+        copy.file = ""
+        copy.added = Date()
+        tracks.append(copy)
+        save()
+    }
+
     func delete(_ id: UUID) {
-        guard let t = tracks.first(where: { $0.id == id }) else { return }
-        try? FileManager.default.removeItem(at: url(t))
+        guard let t = track(id) else { return }
+        // У песни из интернета файла нет, и пустое имя указывало бы на всю папку с музыкой.
+        if !t.file.isEmpty { try? FileManager.default.removeItem(at: url(t)) }
         try? FileManager.default.removeItem(at: root.appendingPathComponent(id.uuidString + ".jpg"))
         tracks.removeAll { $0.id == id }
         for i in playlists.indices { playlists[i].tracks.removeAll { $0 == id } }
@@ -130,10 +146,12 @@ final class MusicLibrary: ObservableObject {
     }
 
     @discardableResult
-    func importOne(_ source: URL) async throws -> Track {
-        let id = UUID()
+    func importOne(_ source: URL, web: Track? = nil) async throws -> Track {
+        let id = web?.id ?? UUID()
+        if let have = track(id), !have.isOnline { return have }
         let ext = source.pathExtension.lowercased()
         let target = root.appendingPathComponent(id.uuidString + "." + ext)
+        if web != nil { try? FileManager.default.removeItem(at: target) } // остаток прерванной загрузки
         // Файл копируется без перекодирования: качество остаётся исходным.
         try await Task.detached(priority: .userInitiated) {
             var coordError: NSError?
@@ -167,7 +185,21 @@ final class MusicLibrary: ObservableObject {
             try? FileManager.default.removeItem(at: target)
             throw NSError(domain: "Music", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать звук. Файл повреждён или защищён."])
         }
-        if let art = meta.artwork, art.size.width > 0 {
+        var artwork = meta.artwork
+        if let web {
+            // Каталог знает название и автора точнее, чем метки в файле.
+            track.title = web.title
+            if !web.artist.isEmpty { track.artist = web.artist }
+            if !web.album.isEmpty { track.album = web.album }
+            if web.number > 0 { track.number = web.number }
+            if track.duration <= 0 { track.duration = web.duration }
+            track.web = web.web
+            if artwork == nil, let link = web.web?.cover, let url = URL(string: link),
+               let (data, _) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 15)) {
+                artwork = UIImage(data: data)
+            }
+        }
+        if let art = artwork, art.size.width > 0 {
             let scale = min(1, 900 / max(art.size.width, art.size.height))
             let size = CGSize(width: art.size.width * scale, height: art.size.height * scale)
             let f = UIGraphicsImageRendererFormat()
@@ -177,7 +209,13 @@ final class MusicLibrary: ObservableObject {
             }
             try? jpeg.write(to: root.appendingPathComponent(id.uuidString + ".jpg"))
         }
-        tracks.append(track)
+        if let i = tracks.firstIndex(where: { $0.id == id }) {
+            // Песня уже была в медиатеке без файла: избранное, плейлисты и счётчик сохраняются.
+            track.favorite = tracks[i].favorite
+            track.plays = tracks[i].plays
+            track.added = tracks[i].added
+            tracks[i] = track
+        } else { tracks.append(track) }
         save()
         return track
     }

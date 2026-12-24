@@ -6,50 +6,64 @@ struct TrackRow: View {
     var playlist: UUID?
     @EnvironmentObject private var deck: Deck
     @EnvironmentObject private var music: MusicLibrary
+    @EnvironmentObject private var downloads: Downloads
     @State private var editing = false
     @State private var naming = false
     @State private var name = ""
 
+    /// Песня из интернета после скачивания та же самая, поэтому смотрим её состояние в медиатеке.
+    private var saved: Track? { music.track(track.id) }
+    private var isFavorite: Bool { saved?.favorite ?? track.favorite }
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button { deck.play(track, in: list) } label: {
                 HStack(spacing: 12) {
                     TrackArt(track: track, size: 46)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).lineLimit(1).foregroundStyle(deck.track?.id == track.id ? Color.accentColor : .primary)
-                        Text("\(track.artistName), \(track.format)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text("\(track.artistName), \(track.isOnline ? track.web?.source ?? "" : track.format)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    if track.favorite { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.tint) }
+                    if isFavorite { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.tint) }
                     if track.duration > 0 { Text(clock(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if track.web != nil, track.isOnline || downloads.item(track.id) != nil { DownloadButton(track: track) }
             Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 32, height: 44) }.accessibilityLabel("Действия с песней")
         }
         .sheet(isPresented: $editing) { TrackEditor(track: track) }
         .alert("Новый плейлист", isPresented: $naming) {
             TextField("Название", text: $name)
             Button("Отмена", role: .cancel) {}
-            Button("Создать") { music.createPlaylist(name.isEmpty ? "Плейлист" : name, with: track.id); name = "" }
+            Button("Создать") { music.addOnline(track); music.createPlaylist(name.isEmpty ? "Плейлист" : name, with: track.id); name = "" }
         }
     }
 
     @ViewBuilder private var actions: some View {
         Button { deck.playNext(track) } label: { Label("Играть следующей", systemImage: "text.line.first.and.arrowtriangle.forward") }
-        Button { music.toggleFavorite(track.id) } label: {
-            Label(track.favorite ? "Убрать из избранного" : "В избранное", systemImage: track.favorite ? "heart.slash" : "heart")
+        Button { music.addOnline(track); music.toggleFavorite(track.id) } label: {
+            Label(isFavorite ? "Убрать из избранного" : "В избранное", systemImage: isFavorite ? "heart.slash" : "heart")
         }
         Menu {
-            ForEach(music.playlists) { p in Button(p.name) { music.add(track.id, to: p.id) } }
+            ForEach(music.playlists) { p in Button(p.name) { music.addOnline(track); music.add(track.id, to: p.id) } }
             Button { naming = true } label: { Label("Новый плейлист", systemImage: "plus") }
         } label: { Label("Добавить в плейлист", systemImage: "text.badge.plus") }
-        Button { editing = true } label: { Label("Изменить данные", systemImage: "pencil") }
+        if let page = URL(string: track.web?.page ?? "") {
+            Link(destination: page) { Label("Страница песни", systemImage: "safari") }
+            ShareLink(item: page) { Label("Поделиться", systemImage: "square.and.arrow.up") }
+        }
+        if saved != nil { Button { editing = true } label: { Label("Изменить данные", systemImage: "pencil") } }
         if let playlist {
             Button { music.editPlaylist(playlist) { $0.removeAll { $0 == track.id } } } label: { Label("Убрать из плейлиста", systemImage: "minus.circle") }
         }
-        Button(role: .destructive) { deck.stopIfPlaying(track.id); music.delete(track.id) } label: { Label("Удалить файл", systemImage: "trash") }
+        if let saved {
+            Button(role: .destructive) { deck.stopIfPlaying(track.id); music.delete(track.id) } label: {
+                Label(saved.isOnline ? "Удалить из медиатеки" : "Удалить файл", systemImage: "trash")
+            }
+        }
     }
 }
 
@@ -114,9 +128,12 @@ struct MusicView: View {
     @State private var query = ""
     @State private var picking = false
     @State private var pickFolder = false
+    @StateObject private var web = WebSearch()
     @State private var settings = false
     @State private var naming = false
     @State private var name = ""
+
+    private var hint: String { section == 4 ? "Песня, автор, жанр или ссылка" : "Песня, исполнитель, альбом" }
 
     private var sorted: [Track] {
         let q = query
@@ -135,7 +152,7 @@ struct MusicView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Раздел", selection: $section) {
-                    Text("Песни").tag(0); Text("Альбомы").tag(1); Text("Авторы").tag(2); Text("Списки").tag(3)
+                    Text("Песни").tag(0); Text("Альбомы").tag(1); Text("Авторы").tag(2); Text("Списки").tag(3); Text("Интернет").tag(4)
                 }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                 if let s = music.importing {
@@ -147,10 +164,20 @@ struct MusicView: View {
                     }
                     .padding(.horizontal).padding(.bottom, 8)
                 }
-                if music.tracks.isEmpty && section != 3 { empty } else { content }
+                if section < 3, !query.isEmpty {
+                    Button { section = 4 } label: { Label("Искать «\(query)» в интернете", systemImage: "globe").lineLimit(1).frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).padding(.horizontal).padding(.bottom, 8)
+                }
+                if music.tracks.isEmpty && section < 3 { empty } else { content }
             }
             .navigationTitle("Музыка")
-            .searchable(text: $query, prompt: "Песня, исполнитель, альбом")
+            .searchable(text: $query, prompt: hint)
+            .autocorrectionDisabled()
+            .onAppear {
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("-web") { section = 4 }
+                if args.contains("-webSearch") { section = 4; query = "piano" }
+            }
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { NowBar() }
         }
@@ -176,6 +203,7 @@ struct MusicView: View {
         case 1: groups(Dictionary(grouping: sorted, by: \.albumName), subtitle: { $0.first?.artistName ?? "" })
         case 2: groups(Dictionary(grouping: sorted, by: \.artistName), subtitle: { "Песен: \($0.count)" })
         case 3: playlists
+        case 4: WebMusicView(query: $query, search: web)
         default: TrackList(tracks: sorted)
         }
     }
@@ -221,6 +249,7 @@ struct MusicView: View {
             Text("Добавьте свою музыку").font(.title3.weight(.semibold))
             Text("MP3, FLAC, ALAC, WAV, AAC, OGG, Opus, APE, WMA, DSD и другие форматы").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button("Выбрать файлы") { pickFolder = false; picking = true }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button("Найти в интернете") { section = 4 }.buttonStyle(.bordered).controlSize(.large)
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -240,6 +269,7 @@ struct MusicView: View {
             Menu {
                 Button { pickFolder = false; picking = true } label: { Label("Выбрать файлы", systemImage: "doc") }
                 Button { pickFolder = true; picking = true } label: { Label("Добавить папку", systemImage: "folder") }
+                Button { section = 4 } label: { Label("Найти в интернете", systemImage: "globe") }
                 Button { naming = true } label: { Label("Новый плейлист", systemImage: "text.badge.plus") }
             } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить музыку")
         }

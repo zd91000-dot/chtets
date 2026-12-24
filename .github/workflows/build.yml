@@ -48,6 +48,10 @@ jobs:
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh radio
       - if: github.job == 'test' && always()
+        run: bash scripts/shot.sh web
+      - if: github.job == 'test' && always()
+        run: bash scripts/shot.sh webSearch
+      - if: github.job == 'test' && always()
         uses: actions/upload-artifact@v4
         with: { name: "test-output-${{ matrix.os }}", path: out }
   test:
