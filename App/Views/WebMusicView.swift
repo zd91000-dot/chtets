@@ -298,6 +298,7 @@ struct WebAlbumPage: View {
     @EnvironmentObject private var downloads: Downloads
     @EnvironmentObject private var music: MusicLibrary
     @State private var songs: [Track] = []
+    @State private var madePlaylist = false
     @State private var loading = true
     @State private var error: String?
     @State private var attempt = 0
@@ -324,6 +325,13 @@ struct WebAlbumPage: View {
                     .disabled(left.isEmpty)
                 }
                 .buttonStyle(.bordered).controlSize(.large).listRowSeparator(.hidden)
+            }
+            if !songs.isEmpty {
+                Button {
+                    music.createPlaylist(album.title, songs: songs)
+                    madePlaylist = true
+                } label: { Label(madePlaylist ? "Плейлист создан" : "Сохранить как плейлист", systemImage: madePlaylist ? "checkmark" : "text.badge.plus") }
+                    .disabled(madePlaylist)
             }
             ForEach(songs) { TrackRow(track: $0, list: songs) }
             if loading { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden) }

@@ -25,7 +25,7 @@ struct RootView: View {
         .onAppear {
             // Аргументы нужны для снимков экрана при автоматической сборке.
             let args = ProcessInfo.processInfo.arguments
-            if args.contains("-music") || args.contains("-web") || args.contains("-webSearch") { router.tab = 1 }
+            if args.contains("-music") || args.contains("-web") || args.contains("-webSearch") || args.contains("-playlist") { router.tab = 1 }
             if args.contains("-radio") { router.tab = 2 }
         }
     }

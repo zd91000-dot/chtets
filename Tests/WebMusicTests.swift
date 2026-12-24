@@ -156,6 +156,30 @@ final class WebMusicTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
     }
 
+    /// В одном плейлисте живут песня из файла и песня из интернета.
+    func testMixedPlaylist() async throws {
+        let lib = MusicLibrary(root: root)
+        let web = online("http://a/1", "Из сети")
+        let id = lib.createPlaylist("Смешанный", songs: [web])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp3")
+        try audio("mp3", long: false).write(to: file)
+        lib.importFiles([file], to: id)
+        for _ in 0..<100 where lib.playlists[0].tracks.count < 2 { try await Task.sleep(nanoseconds: 100_000_000) }
+        let list = lib.tracks(in: lib.playlists[0])
+        XCTAssertEqual(list.map(\.isOnline), [true, false])
+        lib.put(web, in: id)
+        XCTAssertEqual(lib.playlists[0].tracks.count, 2, "повтор не добавляется")
+        lib.renamePlaylist(id, "Дорога")
+        let again = MusicLibrary(root: root)
+        XCTAssertEqual(again.playlists.first?.name, "Дорога")
+        XCTAssertEqual(again.playlists.first?.tracks, list.map(\.id))
+        // Обычный импорт плейлист не трогает.
+        lib.importFiles([file])
+        for _ in 0..<100 where lib.tracks.count < 3 { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(lib.tracks.count, 3)
+        XCTAssertEqual(lib.playlists[0].tracks.count, 2)
+    }
+
     func testOldLibraryOpens() throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let old = #"{"tracks":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Старая","artist":"","album":"","number":0,"file":"a.mp3","format":"MP3","duration":1,"sampleRate":44100,"added":1,"favorite":true,"plays":3}],"playlists":[]}"#

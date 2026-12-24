@@ -20,7 +20,7 @@ xcrun simctl io "$ID" screenshot out/reader.png
 xcrun simctl terminate "$ID" app.chtets.reader
 xcrun simctl launch "$ID" app.chtets.reader -openReader -backdrop; sleep 7
 xcrun simctl io "$ID" screenshot out/backdrop.png
-for s in music radio web webSearch; do
+for s in music radio web webSearch playlist; do
   xcrun simctl terminate "$ID" app.chtets.reader
   xcrun simctl launch "$ID" app.chtets.reader -$s; sleep 14
   xcrun simctl io "$ID" screenshot out/$s.png

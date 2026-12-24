@@ -20,7 +20,7 @@ final class MusicLibrary: ObservableObject {
     private let root: URL
     private let covers = NSCache<NSString, UIImage>()
     private var task: Task<Void, Never>?
-    private var queue: [URL] = []
+    private var queue: [(url: URL, playlist: UUID?)] = []
 
     init(root: URL? = nil) {
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -86,8 +86,28 @@ final class MusicLibrary: ObservableObject {
         save()
     }
 
-    func createPlaylist(_ name: String, with track: UUID? = nil) {
-        playlists.append(Playlist(name: name, tracks: track.map { [$0] } ?? []))
+    @discardableResult
+    func createPlaylist(_ name: String, with track: UUID? = nil) -> UUID {
+        let p = Playlist(name: name, tracks: track.map { [$0] } ?? [])
+        playlists.append(p)
+        save()
+        return p.id
+    }
+    /// Плейлист из готового списка. Песни из интернета сначала попадают в медиатеку без скачивания.
+    @discardableResult
+    func createPlaylist(_ name: String, songs: [Track]) -> UUID {
+        let id = createPlaylist(name)
+        for t in songs { put(t, in: id) }
+        return id
+    }
+    func put(_ t: Track, in playlist: UUID) {
+        addOnline(t)
+        guard track(t.id) != nil else { return }
+        add(t.id, to: playlist)
+    }
+    func renamePlaylist(_ id: UUID, _ name: String) {
+        guard !name.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].name = name
         save()
     }
     func deletePlaylist(_ id: UUID) { playlists.removeAll { $0.id == id }; save() }
@@ -108,21 +128,22 @@ final class MusicLibrary: ObservableObject {
 
     // MARK: Импорт
 
-    func importFiles(_ urls: [URL]) {
-        queue += urls
+    /// Если указан плейлист, каждая добавленная песня сразу попадает и в него.
+    func importFiles(_ urls: [URL], to playlist: UUID? = nil) {
+        queue += urls.map { (url: $0, playlist: playlist) }
         guard task == nil else { return }
         task = Task {
             var added = 0, done = 0
             var failures: [String] = []
             while !queue.isEmpty, !Task.isCancelled {
-                let url = queue.removeFirst()
+                let (url, playlist) = queue.removeFirst()
                 let scoped = url.startAccessingSecurityScopedResource()
                 let files = Self.expand(url)
                 if files.isEmpty { failures.append("\(url.lastPathComponent): музыка не найдена.") }
                 for (n, f) in files.enumerated() where !Task.isCancelled {
                     done += 1
                     importing = (f.lastPathComponent, done, done + files.count - n - 1 + queue.count)
-                    do { try await importOne(f); added += 1 }
+                    do { let t = try await importOne(f); added += 1; if let playlist { add(t.id, to: playlist) } }
                     catch { failures.append("\(f.lastPathComponent): \(error.localizedDescription)") }
                 }
                 if scoped { url.stopAccessingSecurityScopedResource() }

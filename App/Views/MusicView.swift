@@ -114,8 +114,12 @@ struct TrackList: View {
             if let playlist {
                 ForEach(tracks) { TrackRow(track: $0, list: tracks, playlist: playlist) }
                     .onMove { a, b in music.editPlaylist(playlist) { $0.move(fromOffsets: a, toOffset: b) } }
+                    .onDelete { set in
+                        let gone = Set(set.map { tracks[$0].id })
+                        music.editPlaylist(playlist) { $0.removeAll { gone.contains($0) } }
+                    }
             } else { ForEach(tracks) { TrackRow(track: $0, list: tracks) } }
-            if tracks.isEmpty { Text("Здесь пока нет песен.").foregroundStyle(.secondary).listRowSeparator(.hidden) }
+            if tracks.isEmpty, playlist == nil { Text("Здесь пока нет песен.").foregroundStyle(.secondary).listRowSeparator(.hidden) }
         }
         .listStyle(.plain)
     }
@@ -129,6 +133,7 @@ struct MusicView: View {
     @State private var picking = false
     @State private var pickFolder = false
     @StateObject private var web = WebSearch()
+    @State private var opened: UUID?
     @State private var settings = false
     @State private var naming = false
     @State private var name = ""
@@ -171,11 +176,15 @@ struct MusicView: View {
                 if music.tracks.isEmpty && section < 3 { empty } else { content }
             }
             .navigationTitle("Музыка")
+            .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
+                if let opened { PlaylistPage(id: opened) }
+            }
             .searchable(text: $query, prompt: hint)
             .autocorrectionDisabled()
             .onAppear {
                 let args = ProcessInfo.processInfo.arguments
                 if args.contains("-web") { section = 4 }
+                if args.contains("-playlist"), opened == nil { section = 3; opened = music.playlists.first?.id ?? music.createPlaylist("Мой плейлист") }
                 if args.contains("-webSearch") { section = 4; query = "piano" }
             }
             .toolbar { toolbar }
@@ -194,7 +203,7 @@ struct MusicView: View {
         .alert("Новый плейлист", isPresented: $naming) {
             TextField("Название", text: $name)
             Button("Отмена", role: .cancel) {}
-            Button("Создать") { music.createPlaylist(name.isEmpty ? "Плейлист" : name); name = "" }
+            Button("Создать") { opened = music.createPlaylist(name.isEmpty ? "Плейлист" : name); name = "" }
         }
     }
 
@@ -273,15 +282,5 @@ struct MusicView: View {
                 Button { naming = true } label: { Label("Новый плейлист", systemImage: "text.badge.plus") }
             } label: { Image(systemName: "plus") }.accessibilityLabel("Добавить музыку")
         }
-    }
-}
-
-struct PlaylistPage: View {
-    let id: UUID
-    @EnvironmentObject private var music: MusicLibrary
-    var body: some View {
-        let p = music.playlists.first { $0.id == id }
-        TrackList(tracks: p.map(music.tracks(in:)) ?? [], playlist: id)
-            .navigationTitle(p?.name ?? "").toolbar { EditButton() }.safeAreaInset(edge: .bottom) { NowBar() }
     }
 }
