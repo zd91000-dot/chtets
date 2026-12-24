@@ -221,9 +221,10 @@ final class PlayerTests: XCTestCase {
 
 @MainActor
 final class MediaTests: XCTestCase {
-    private func files() throws -> [URL] {
+    private func files(long: Bool = false) throws -> [URL] {
         let dir = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Audio", withExtension: nil))
-        return try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).sorted { $0.path < $1.path }
+        return try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("long") == long }.sorted { $0.path < $1.path }
     }
     private func library() -> MusicLibrary {
         MusicLibrary(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
@@ -242,30 +243,34 @@ final class MediaTests: XCTestCase {
         XCTAssertEqual(lib.tracks.first { $0.format == "FLAC" }?.title, "Тон")
     }
 
-    func testPlaysQueueToTheEnd() async throws {
+    private func playQueue(long: Bool, rounds: Int) async throws {
         let lib = library()
-        for f in try files() where ["flac", "opus", "wma"].contains(f.pathExtension) { try await lib.importOne(f) }
-        // Несколько прогонов: ошибки запуска проявляются не каждый раз.
-        for round in 0..<4 {
+        for f in try files(long: long) where ["flac", "opus", "wma", "mp3"].contains(f.pathExtension) { try await lib.importOne(f) }
+        XCTAssertEqual(lib.tracks.count, 4)
+        for round in 0..<rounds {
             let deck = Deck(music: lib, radio: RadioStore())
             deck.prefs = MediaPrefs()
             deck.prefs.equalizerOn = round % 2 == 0
             deck.prefs.bands[0] = 6
             deck.play(lib.tracks[0], in: lib.tracks)
             XCTAssertTrue(deck.isActive)
-            var seen = Set<UUID>()
-            for _ in 0..<400 where deck.isActive {
-                if deck.time > 0.2, let t = deck.track { seen.insert(t.id) }
+            var reached: [String: Double] = [:]
+            for _ in 0..<600 where deck.isActive {
+                if let t = deck.track { reached[t.format] = max(reached[t.format] ?? 0, deck.time) }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
-            let log = "прогон \(round): " + deck.trace.joined(separator: " ")
+            let log = "прогон \(round): " + deck.trace.joined(separator: " ") + " \(reached)"
             XCTAssertNil(deck.errorText, log)
             XCTAssertFalse(deck.isActive, log)
-            XCTAssertEqual(seen.count, 3, log)
             XCTAssertFalse(deck.trace.contains("restart"), log)
+            // Каждая песня сыграла ровно один раз и по порядку.
+            XCTAssertEqual(deck.trace.filter { $0.first!.isLetter }, lib.tracks.map(\.format), log)
+            if long { for t in lib.tracks { XCTAssertGreaterThan(reached[t.format] ?? 0, 3.5, "\(t.format) \(log)") } }
             deck.prefs = MediaPrefs()
         }
     }
+    func testPlaysShortQueue() async throws { try await playQueue(long: false, rounds: 4) }
+    func testPlaysSongQueue() async throws { try await playQueue(long: true, rounds: 2) }
 
     func testQuickSwitchingPlaysLastChosen() async throws {
         let lib = library()

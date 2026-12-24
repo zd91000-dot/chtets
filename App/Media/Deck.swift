@@ -47,6 +47,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private var pendingSeek = 0.0
     private var waitingSince = Date()
     private var silentTicks = 0
+    /// Движок уже начал играть. Время для этого не годится: на коротких файлах VLC может его не сообщить.
+    private var heard = false
     private var restarted = false
     /// Журнал состояний движка для тестов.
     private(set) var trace: [String] = []
@@ -195,6 +197,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         isBuffering = true
         waitingSince = Date()
         silentTicks = 0
+        heard = false
         pendingSeek = seconds
         startPolling()
         updateNowPlaying()
@@ -309,13 +312,14 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             return
         }
         let state = vlc.state
+        if vlc.isPlaying { heard = true }
         note("\(state.rawValue)\(vlc.isPlaying ? "+" : "-")")
         // VLC назначает файл плееру асинхронно, и первая команда play может прийти раньше него и потеряться.
         // Повторная команда уже играющему плееру не мешает.
-        if isBuffering, state == .stopped { vlc.play() }
+        if !heard, state == .stopped { vlc.play() }
         // Событие о конце песни может потеряться: две секунды без звука после начала тоже означают конец.
-        silentTicks = isBuffering || vlc.isPlaying || state == .paused ? 0 : silentTicks + 1
-        if state == .ended || silentTicks > 6 || (state == .stopped && !isBuffering) {
+        silentTicks = !heard || vlc.isPlaying || state == .paused ? 0 : silentTicks + 1
+        if state == .ended || silentTicks > 6 || (state == .stopped && heard) {
             if station != nil { reconnect() }
             else if sleep == .endOfChapter { setSleep(.off); finish() }
             else { step(1, manual: false) }
@@ -325,14 +329,14 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             if station != nil { reconnect() } else { fail("Не удалось воспроизвести файл.") }
             return
         }
-        if isBuffering, station == nil, !restarted, Date().timeIntervalSince(waitingSince) > 4 {
+        if !heard, station == nil, !restarted, Date().timeIntervalSince(waitingSince) > 4 {
             restarted = true
             note("restart")
             begin(at: time)
             return
         }
         // Файл или станция так и не зазвучали: не ждём бесконечно.
-        if isBuffering, Date().timeIntervalSince(waitingSince) > (station == nil ? 12 : 20 + prefs.radioBuffer) {
+        if station == nil ? !heard : isBuffering, Date().timeIntervalSince(waitingSince) > (station == nil ? 12 : 20 + prefs.radioBuffer) {
             if station != nil { reconnect() } else { vlc.stop(); started = false; fail("Не удалось воспроизвести файл.") }
             return
         }
