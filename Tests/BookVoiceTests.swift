@@ -234,7 +234,8 @@ final class MediaTests: XCTestCase {
         XCTAssertEqual(list.count, 13)
         for f in list {
             let t = try await lib.importOne(f)
-            XCTAssertEqual(t.duration, 1.5, accuracy: 0.3, f.lastPathComponent)
+            // В TTA длина хранится целыми кадрами по 1,045 с, VLC округляет её вверх.
+            XCTAssertEqual(t.duration, 1.5, accuracy: f.pathExtension == "tta" ? 1.05 : 0.3, f.lastPathComponent)
             XCTAssertGreaterThan(t.sampleRate, 8000, f.lastPathComponent)
         }
         XCTAssertEqual(lib.tracks.first { $0.format == "FLAC" }?.artist, "Тест")
@@ -258,6 +259,30 @@ final class MediaTests: XCTestCase {
         XCTAssertNil(deck.errorText)
         XCTAssertFalse(deck.isActive)
         XCTAssertEqual(seen.count, 3)
+        deck.prefs = MediaPrefs()
+    }
+
+    func testQuickSwitchingPlaysLastChosen() async throws {
+        let lib = library()
+        for f in try files() where ["flac", "mp3", "wav", "ogg"].contains(f.pathExtension) { try await lib.importOne(f) }
+        let deck = Deck(music: lib, radio: RadioStore())
+        deck.prefs = MediaPrefs()
+        deck.prefs.repeatMode = .one
+        deck.play(lib.tracks[0], in: lib.tracks)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        for _ in 0..<3 { deck.next(); try await Task.sleep(nanoseconds: 50_000_000) }
+        for _ in 0..<80 where deck.time < 0.3 { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(deck.track?.id, lib.tracks[3].id)
+        XCTAssertGreaterThan(deck.time, 0.2)
+        XCTAssertNil(deck.errorText)
+        // Пауза и продолжение с того же места.
+        deck.pause()
+        let at = deck.time
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(deck.time, at)
+        deck.play()
+        XCTAssertTrue(deck.isActive)
+        deck.pause()
         deck.prefs = MediaPrefs()
     }
 

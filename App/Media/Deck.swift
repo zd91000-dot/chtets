@@ -42,6 +42,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private var retries = 0
     private var retryAt: Date?
     private var pendingSeek = 0.0
+    private var waitingSince = Date()
     private let network = NWPathMonitor()
     private var expensive = false
 
@@ -73,10 +74,24 @@ final class Deck: NSObject, ObservableObject, AudioSource {
 
     private func rebuild() {
         let was = isActive, at = time
-        vlc.stop()
+        renew()
+        if was { begin(at: canSeek ? at : 0) }
+    }
+
+    /// Останавливает звук и готовит чистый плеер. stop() в VLC асинхронный: если запустить новую песню
+    /// в том же плеере, запоздавшая остановка оборвёт её. Старый плеер нельзя освобождать до полной остановки.
+    private func renew() {
+        let old = vlc
+        old.stop()
         vlc = Self.makePlayer(prefs)
         started = false
-        if was { begin(at: canSeek ? at : 0) }
+        Task { @MainActor in
+            for _ in 0..<100 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if !old.isPlaying, old.state == .stopped { break }
+            }
+            withExtendedLifetime(old) {}
+        }
     }
 
     private func applySound() {
@@ -130,7 +145,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
 
     private func begin(at seconds: Double) {
         guard let item else { return }
-        vlc.stop()
+        poll?.cancel()
+        renew()
         onAir = ""
         time = seconds
         retryAt = nil
@@ -163,6 +179,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         started = true
         isActive = true
         isBuffering = true
+        waitingSince = Date()
         pendingSeek = seconds
         startPolling()
         updateNowPlaying()
@@ -285,6 +302,11 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         }
         if state == .error {
             if station != nil { reconnect() } else { fail("Не удалось воспроизвести файл.") }
+            return
+        }
+        // Файл или станция так и не зазвучали: не ждём бесконечно.
+        if isBuffering, Date().timeIntervalSince(waitingSince) > (station == nil ? 12 : 20 + prefs.radioBuffer) {
+            if station != nil { reconnect() } else { vlc.stop(); started = false; fail("Не удалось воспроизвести файл.") }
             return
         }
         let ms = Double(vlc.time.intValue) / 1000
