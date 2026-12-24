@@ -33,6 +33,11 @@ final class MiniServer {
         return asked[name]! <= 2
     }
 
+    private static func type(_ name: String) -> String {
+        if name.hasSuffix("flac") { return "audio/flac" }
+        return name.hasSuffix("mp4") ? "video/mp4" : "audio/mpeg"
+    }
+
     private static func serve(_ c: NWConnection, _ files: [String: Data]) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
             let text = String(decoding: data ?? Data(), as: UTF8.self)
@@ -54,7 +59,7 @@ final class MiniServer {
                 }
                 body = file.subdata(in: from..<file.count)
                 let status: String = from > 0 ? "206 Partial Content" : "200 OK"
-                head = "HTTP/1.1 \(status)\r\nContent-Type: \(name.hasSuffix("flac") ? "audio/flac" : "audio/mpeg")\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\n"
+                head = "HTTP/1.1 \(status)\r\nContent-Type: \(MiniServer.type(name))\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\n"
                 if from > 0 { head += "Content-Range: bytes \(from)-\(file.count - 1)/\(file.count)\r\n" }
                 head += "Connection: close\r\n\r\n"
             }

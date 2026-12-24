@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-/// Загрузка песен. Работает и тогда, когда приложение свёрнуто или экран заблокирован.
+/// Загрузка песен и видео. Работает и тогда, когда приложение свёрнуто или экран заблокирован.
 @MainActor
 final class Downloads: NSObject, ObservableObject {
     struct Item: Identifiable, Equatable {
@@ -12,27 +12,39 @@ final class Downloads: NSObject, ObservableObject {
         var isFailed: Bool { if case .failed = state { return true }; return false }
     }
 
-    nonisolated static let sessionID = "app.chtets.reader.music"
+    nonisolated static let musicID = "app.chtets.reader.music"
     /// iOS передаёт его, когда будит приложение ради законченных загрузок.
-    static var wakeUp: (() -> Void)?
+    static var wakeUp: [String: () -> Void] = [:]
 
     @Published private(set) var items: [Item] = []
     var active: Int { items.filter { !$0.isFailed }.count }
 
-    private let music: MusicLibrary
+    private let sessionID: String
+    nonisolated private let known: Set<String>
+    private let has: (UUID) -> Bool
+    private let store: (URL, Track) async throws -> Void
     private var session: URLSession!
     private var shown: [UUID: Date] = [:]
     private var savingNow = 0
     private var tries: [UUID: Int] = [:]
     private var eventsDone = false
 
-    init(music: MusicLibrary, background: Bool = true) {
-        self.music = music
+    convenience init(music: MusicLibrary, background: Bool = true) {
+        self.init(sessionID: Downloads.musicID, background: background, known: MusicLibrary.extensions,
+                  has: { id in music.track(id).map { !$0.isOnline } ?? false },
+                  save: { file, t in _ = try await music.importOne(file, web: t) })
+    }
+
+    init(sessionID: String, background: Bool, known: Set<String>, has: @escaping (UUID) -> Bool, save: @escaping (URL, Track) async throws -> Void) {
+        self.sessionID = sessionID
+        self.known = known
+        self.has = has
+        self.store = save
         super.init()
-        let c = background ? URLSessionConfiguration.background(withIdentifier: Self.sessionID) : .default
+        let c = background ? URLSessionConfiguration.background(withIdentifier: sessionID) : .default
         c.httpMaximumConnectionsPerHost = 2
         c.timeoutIntervalForRequest = 60
-        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.2"]
+        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.3"]
         if background { c.sessionSendsLaunchEvents = true }
         session = URLSession(configuration: c, delegate: self, delegateQueue: .main)
         // Загрузки, начатые до перезапуска приложения, снова появляются в списке.
@@ -58,7 +70,7 @@ final class Downloads: NSObject, ObservableObject {
     }
 
     func start(_ t: Track, prefs: MediaPrefs) {
-        if let have = music.track(t.id), !have.isOnline { return }
+        if has(t.id) { return }
         if let i = item(t.id), !i.isFailed { return }
         guard let url = Self.address(t, lossless: prefs.webLossless) else { return }
         var r = URLRequest(url: url)
@@ -110,7 +122,7 @@ final class Downloads: NSObject, ObservableObject {
         set(t, .saving)
         Task {
             do {
-                try await music.importOne(file, web: t)
+                try await store(file, t)
                 items.removeAll { $0.id == t.id }
             } catch { set(t, .failed(error.localizedDescription)) }
             try? FileManager.default.removeItem(at: file)
@@ -122,18 +134,17 @@ final class Downloads: NSObject, ObservableObject {
     private func finishWakeUp() {
         guard eventsDone, savingNow == 0 else { return }
         eventsDone = false
-        Self.wakeUp?()
-        Self.wakeUp = nil
+        Self.wakeUp.removeValue(forKey: sessionID)?()
     }
 
     /// Расширение берём из имени, которое прислал сервер, потом из адреса, потом из каталога.
-    nonisolated static func fileExtension(suggested: String?, url: URL?, format: String) -> String {
+    nonisolated static func fileExtension(suggested: String?, url: URL?, format: String, known: Set<String> = MusicLibrary.extensions) -> String {
         for name in [suggested ?? "", url?.lastPathComponent ?? ""] {
             let e = (name as NSString).pathExtension.lowercased()
-            if MusicLibrary.extensions.contains(e) { return e }
+            if known.contains(e) { return e }
         }
         let f = format.lowercased()
-        return MusicLibrary.extensions.contains(f) ? f : "mp3"
+        return known.contains(f) ? f : (known.contains("mp4") ? "mp4" : "mp3")
     }
 }
 
@@ -161,7 +172,7 @@ extension Downloads: URLSessionDownloadDelegate {
         }
         let type = response?.mimeType?.lowercased() ?? ""
         // Файл исчезнет сразу после выхода отсюда, поэтому переносим его немедленно.
-        let ext = Self.fileExtension(suggested: response?.suggestedFilename, url: downloadTask.originalRequest?.url, format: t.format)
+        let ext = Self.fileExtension(suggested: response?.suggestedFilename, url: downloadTask.originalRequest?.url, format: t.format, known: known)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + ext)
         let good = (200..<300).contains(code) && !type.hasPrefix("text/") && (try? FileManager.default.moveItem(at: location, to: file)) != nil
         MainActor.assumeIsolated {
@@ -185,6 +196,6 @@ extension Downloads: URLSessionDownloadDelegate {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
-        if identifier == Downloads.sessionID { Downloads.wakeUp = completionHandler } else { completionHandler() }
+        Downloads.wakeUp[identifier] = completionHandler
     }
 }

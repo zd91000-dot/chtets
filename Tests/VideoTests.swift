@@ -1,0 +1,237 @@
+import XCTest
+@testable import BookVoice
+
+@MainActor
+final class VideoTests: XCTestCase {
+    private var root = FileManager.default.temporaryDirectory
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("lib-" + UUID().uuidString)
+    }
+
+    private func folder() throws -> URL { try XCTUnwrap(Bundle(for: Self.self).url(forResource: "Video", withExtension: nil)) }
+    private func library() -> VideoLibrary { VideoLibrary(root: root, background: false) }
+    private func player(_ lib: VideoLibrary) -> Cinema {
+        let c = Cinema(library: lib)
+        c.prefs = VideoPrefs()
+        return c
+    }
+    private func wait(_ seconds: Double, until done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { try await Task.sleep(nanoseconds: 100_000_000) }
+    }
+    private func online(_ link: String, _ title: String, height: Int = 360) -> Video {
+        let one = VideoVariant(height: height, label: "\(height)p", url: link, download: link)
+        return Video(id: WebMusic.uuid(link), title: title, duration: 0, web: WebInfo(source: "Тест", stream: link), variants: [one])
+    }
+
+    /// Каждый формат добавляется в приложение и действительно играет.
+    func testEveryFormat() async throws {
+        let lib = library()
+        let all = try FileManager.default.contentsOfDirectory(at: try folder(), includingPropertiesForKeys: nil)
+            .filter { VideoLibrary.isVideo($0) && !$0.lastPathComponent.hasPrefix("long") }
+        XCTAssertGreaterThan(all.count, 19)
+        let cinema = player(lib)
+        var bad: [String] = []
+        var bare: [String] = []
+        for f in all {
+            do {
+                let v = try await lib.importOne(f)
+                if v.width != 176 || v.height != 144 { bad.append("\(f.lastPathComponent): кадр \(v.width)×\(v.height)") }
+                if lib.cover(v.id) == nil { bare.append(f.lastPathComponent) }
+                var top = 0.0
+                cinema.play(v, in: [v])
+                try await wait(15) { top = max(top, cinema.time); return top > 1 || cinema.errorText != nil }
+                if top <= 1 { bad.append("\(f.lastPathComponent): \(cinema.errorText ?? "не играет") \(cinema.trace.suffix(6))") }
+                cinema.errorText = nil
+            } catch { bad.append("\(f.lastPathComponent): \(error.localizedDescription)") }
+        }
+        cinema.close()
+        XCTAssertTrue(bad.isEmpty, bad.joined(separator: "; "))
+        XCTAssertLessThan(bare.count, 4, "без кадра: \(bare)")
+    }
+
+    func testTracksAndSubtitles() async throws {
+        let lib = library(), dir = try folder()
+        let v = try await lib.importOne(dir.appendingPathComponent("tracks.mkv"))
+        let cinema = player(lib)
+        cinema.prefs.repeatOne = true
+        cinema.play(v, in: [v])
+        try await wait(15) { cinema.audioTracks.count == 2 && cinema.subtitles.count == 1 }
+        XCTAssertEqual(cinema.audioTracks.count, 2)
+        XCTAssertEqual(cinema.subtitles.count, 1)
+        cinema.addSubtitles(dir.appendingPathComponent("clip.srt"))
+        try await wait(10) { cinema.subtitles.count == 2 }
+        XCTAssertEqual(cinema.subtitles.count, 2)
+        XCTAssertNil(cinema.errorText)
+        XCTAssertEqual(lib.video(v.id)?.subtitles.count, 1)
+        cinema.close()
+    }
+
+    /// Субтитры, выбранные вместе с фильмом, находят его по имени.
+    func testSubtitlesFindMovie() async throws {
+        let lib = library(), dir = try folder()
+        lib.importFiles([dir.appendingPathComponent("clip.srt"), dir.appendingPathComponent("clip.mp4")])
+        try await wait(20) { lib.importing == nil && lib.videos.first?.subtitles.count == 1 }
+        XCTAssertEqual(lib.videos.first?.subtitles.count, 1)
+        XCTAssertNil(lib.message)
+        XCTAssertTrue(VideoLibrary.fits("серия 1.ru", "серия 1"))
+        XCTAssertFalse(VideoLibrary.fits("серия 10", "серия 1"))
+    }
+
+    func testResumeSeekAndQueue() async throws {
+        let lib = library(), dir = try folder()
+        let long = try await lib.importOne(dir.appendingPathComponent("long.mp4"))
+        let short = try await lib.importOne(dir.appendingPathComponent("clip.mp4"))
+        XCTAssertEqual(long.duration, 40, accuracy: 1)
+        let cinema = player(lib)
+        cinema.play(long, in: [long, short])
+        try await wait(15) { cinema.time > 0.5 }
+        cinema.seek(to: 20)
+        try await wait(10) { cinema.time > 21 && cinema.time < 30 }
+        XCTAssertGreaterThan(cinema.time, 20.5)
+        cinema.pause()
+        XCTAssertFalse(cinema.isActive)
+        cinema.close()
+        XCTAssertGreaterThan(library().video(long.id)?.position ?? 0, 20)
+        // Второй запуск продолжает с того же места.
+        cinema.play(long, in: [long, short])
+        try await wait(15) { cinema.time > 22 }
+        XCTAssertGreaterThan(cinema.time, 19)
+        cinema.seek(to: 38)
+        try await wait(20) { cinema.video?.id == short.id }
+        XCTAssertEqual(cinema.video?.id, short.id, cinema.trace.joined(separator: " "))
+        XCTAssertEqual(lib.video(long.id)?.watched, true)
+        cinema.close()
+    }
+
+    func testLibraryKeepsFiles() async throws {
+        let lib = library(), dir = try folder()
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("src-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let film = source.appendingPathComponent("Кино.mp4")
+        try FileManager.default.copyItem(at: dir.appendingPathComponent("clip.mp4"), to: film)
+        // Без копирования файл остаётся на месте, и удаление из списка его не трогает.
+        let linked = try await lib.importOne(film, copy: false)
+        XCTAssertFalse(linked.isOnline)
+        XCTAssertEqual(lib.url(linked)?.lastPathComponent, "Кино.mp4")
+        lib.delete(linked.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: film.path))
+        let web = online("http://a/1.mp4", "Сеть")
+        lib.toggleFavorite(web)
+        lib.rename(web.id, "Новое имя")
+        XCTAssertEqual(library().video(web.id)?.title, "Новое имя")
+        lib.delete(web.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
+        let junk = source.appendingPathComponent("bad.mp4")
+        try Data("не видео".utf8).write(to: junk)
+        do { try await lib.importOne(junk); XCTFail("принят испорченный файл") } catch {}
+        XCTAssertTrue(lib.videos.isEmpty)
+    }
+
+    func testStreamAndDownload() async throws {
+        let data = try Data(contentsOf: try folder().appendingPathComponent("long.mp4"))
+        let server = try MiniServer(files: ["film.mp4": data])
+        defer { server.stop() }
+        let lib = library()
+        let v = online(server.link("film.mp4"), "Фильм")
+        let cinema = player(lib)
+        cinema.play(v, in: [v])
+        try await wait(20) { cinema.time > 1 || cinema.errorText != nil }
+        XCTAssertGreaterThan(cinema.time, 1, "\(cinema.errorText ?? "") \(cinema.trace)")
+        cinema.close()
+        lib.addOnline(v)
+        let ticket = try XCTUnwrap(WebVideo.ticket(v, limit: 720))
+        lib.downloads.start(ticket, prefs: MediaPrefs())
+        try await wait(30) { lib.downloads.active == 0 }
+        let saved = try XCTUnwrap(lib.video(v.id))
+        XCTAssertFalse(saved.isOnline, "\(lib.downloads.items)")
+        XCTAssertEqual(saved.title, "Фильм")
+        XCTAssertEqual(saved.height, 360)
+        XCTAssertEqual(lib.videos.count, 1)
+    }
+
+    func testChoice() {
+        let auto = VideoVariant(height: 0, label: "Авто", url: "a", isAdaptive: true)
+        let list = [2160, 1080, 720, 360].map { VideoVariant(height: $0, label: "\($0)", url: "\($0)") }
+        XCTAssertEqual(Cinema.choose([auto] + list, limit: 0)?.isAdaptive, true)
+        XCTAssertEqual(Cinema.choose(list, limit: 0)?.height, 1080)
+        XCTAssertEqual(Cinema.choose([auto] + list, limit: 900)?.height, 720)
+        XCTAssertEqual(Cinema.choose(list, limit: 144)?.height, 360)
+        XCTAssertEqual(Cinema.choose(list, limit: 9999)?.height, 2160)
+        XCTAssertNil(Cinema.choose([], limit: 0))
+    }
+
+    // MARK: Разбор ответов каталогов
+
+    func testPeerTube() throws {
+        let json = #"{"data":[{"uuid":"u1","name":"Фильм","duration":60,"url":"https://t.org/videos/watch/u1","thumbnailUrl":"https://t.org/1.jpg","channel":{"displayName":"Канал"}},{"uuid":"u2","name":"Эфир","url":"https://t.org/w/u2","isLive":true},{"uuid":"u3","nsfw":true,"url":"https://t.org/w/u3"}]}"#
+        let items = try WebVideo.peertube(Data(json.utf8))
+        XCTAssertEqual(items.map(\.title), ["Фильм"])
+        XCTAssertEqual(items[0].key, "t.org/u1")
+        let one = #"{"uuid":"u1","name":"Фильм","duration":60,"downloadEnabled":false,"files":[],"previewPath":"/p.jpg","streamingPlaylists":[{"playlistUrl":"https://t.org/m.m3u8","files":[{"resolution":{"id":720},"size":100,"fileUrl":"https://t.org/720.mp4","hasAudio":true},{"resolution":{"id":1080},"fileUrl":"https://t.org/1080.mp4","hasAudio":false},{"resolution":{"id":0},"fileUrl":"https://t.org/a.mp4"}]}]}"#
+        let v = try WebVideo.peertubeVideo(Data(one.utf8), host: "t.org", item: items[0])
+        XCTAssertEqual(v.variants?.map(\.height), [0, 720])
+        XCTAssertEqual(v.web?.cover, "https://t.org/p.jpg")
+        XCTAssertNil(WebVideo.ticket(v, limit: 0), "автор запретил скачивание")
+    }
+
+    func testArchiveAndNASA() throws {
+        let item = #"{"metadata":{"title":"Кино"},"files":[{"name":"a b.avi","source":"original","height":"480","width":"640","size":"900","length":"61"},{"name":"a b.mp4","source":"derivative","original":"a b.avi","height":"480","size":"300","length":"61"},{"name":"a b.ogv","source":"derivative","original":"a b.avi","height":"300","size":"200"},{"name":"a b.srt","source":"original"},{"name":"a b.jpg","source":"derivative","original":"a b.avi"}]}"#
+        let v = try WebVideo.archiveItem(Data(item.utf8), id: "x1")
+        XCTAssertEqual(v.count, 1)
+        XCTAssertEqual(v[0].title, "Кино")
+        XCTAssertEqual(v[0].duration, 61)
+        XCTAssertEqual(v[0].variants?.map(\.height), [480, 480, 300])
+        XCTAssertEqual(v[0].variants?.first?.url, "https://archive.org/download/x1/a%20b.mp4")
+        XCTAssertEqual(v[0].subtitleLinks?.count, 1)
+        XCTAssertThrowsError(try WebVideo.archiveItem(Data(#"{}"#.utf8), id: "x2"))
+        let q = WebVideo.archiveURL("title:(a)", page: 0).absoluteString.removingPercentEncoding ?? ""
+        XCTAssertTrue(q.contains("collection:(feature_films"), q)
+        let links = ["http://images.org/v/My File~orig.mp4", "http://images.org/v/My File~medium.mp4", "http://images.org/v/My File.vtt"]
+        let nasa = WebVideoItem(source: "nasa", key: "k", title: "Луна")
+        let n = try WebVideo.nasaVideo(JSONSerialization.data(withJSONObject: links), item: nasa)
+        XCTAssertEqual(n.variants?.map(\.url), ["https://images.org/v/My%20File~orig.mp4", "https://images.org/v/My%20File~medium.mp4"])
+        XCTAssertEqual(n.subtitleLinks?.count, 1)
+    }
+
+    func testLinks() async throws {
+        let v = try await WebVideo.open(link: " https://site.org/My%20Film.mkv ")
+        XCTAssertEqual(v.first?.title, "My Film")
+        XCTAssertNotNil(WebVideo.ticket(v[0], limit: 1080))
+        let live = try await WebVideo.open(link: "https://site.org/live/tv.m3u8")
+        XCTAssertNil(WebVideo.ticket(live[0], limit: 1080), "поток целиком не скачать")
+    }
+
+    /// Настоящие каталоги: поиск и просмотр первых найденных видео.
+    func testLiveVideoCatalogs() async throws {
+        let lib = library()
+        let cinema = player(lib)
+        var report: [String] = []
+        var tried = 0, played = 0
+        for s in VideoSource.allCases {
+            do {
+                let found = try await WebVideo.search(s, s == .archive ? "chaplin" : "moon", page: 0)
+                report.append("\(s.title): \(found.count)")
+                for i in found.prefix(2) {
+                    guard let v = try? await WebVideo.open(i).first else { report.append("не открылось: \(i.title)"); continue }
+                    tried += 1
+                    cinema.errorText = nil
+                    cinema.play(v, in: [v])
+                    try await wait(40) { cinema.time > 0.5 || cinema.errorText != nil }
+                    let ok: Bool = cinema.time > 0.5
+                    if ok { played += 1 }
+                    report.append("\(ok ? "играет" : "молчит"): \(i.title.prefix(40)) \(cinema.variant?.label ?? "")")
+                }
+            } catch { report.append("\(s.title): \(error.localizedDescription)") }
+        }
+        cinema.close()
+        for id in WebVideo.shelves.map(\.id) {
+            let n = (try? await WebVideo.shelf(id, page: 0))?.count ?? -1
+            report.append("\(id) \(n)")
+        }
+        print("WEB видео " + report.joined(separator: "; "))
+        try XCTSkipIf(tried == 0, "Каталоги недоступны со сборочной машины")
+        XCTAssertGreaterThanOrEqual(played * 2, tried)
+    }
+}

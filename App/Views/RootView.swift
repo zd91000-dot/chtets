@@ -5,6 +5,7 @@ final class Router: ObservableObject {
     @Published var tab = 0
     @Published var reader = false
     @Published var deck = false
+    @Published var cinema = false
 }
 
 struct RootView: View {
@@ -13,12 +14,14 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $router.tab) {
+            RadioView().tabItem { Label("Радио", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
             LibraryView().tabItem { Label("Книги", systemImage: "books.vertical") }.tag(0)
             MusicView().tabItem { Label("Музыка", systemImage: "music.note") }.tag(1)
-            RadioView().tabItem { Label("Радио", systemImage: "antenna.radiowaves.left.and.right") }.tag(2)
+            VideoView().tabItem { Label("Видео", systemImage: "play.rectangle") }.tag(3)
         }
         .fullScreenCover(isPresented: $router.reader) { ReaderView() }
         .sheet(isPresented: $router.deck) { DeckView() }
+        .fullScreenCover(isPresented: $router.cinema) { CinemaView() }
         .alert("Воспроизведение", isPresented: Binding(get: { deck.errorText != nil && !router.deck }, set: { if !$0 { deck.errorText = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(deck.errorText ?? "") }
@@ -27,6 +30,7 @@ struct RootView: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-music") || args.contains("-web") || args.contains("-webSearch") || args.contains("-playlist") { router.tab = 1 }
             if args.contains("-radio") { router.tab = 2 }
+            if args.contains(where: { $0.hasPrefix("-video") }) { router.tab = 3 }
         }
     }
 }

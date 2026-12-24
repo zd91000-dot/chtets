@@ -23,7 +23,7 @@ protocol AudioSource: AnyObject {
 final class AudioHub: ObservableObject {
     static let shared = AudioHub()
 
-    enum Kind { case book, deck }
+    enum Kind { case book, deck, video }
     @Published private(set) var kind = Kind.book
 
     private(set) weak var current: AudioSource?
@@ -38,11 +38,19 @@ final class AudioHub: ObservableObject {
     func take(_ source: AudioSource, kind: Kind) {
         if let old = current, old !== source, old.isActive { old.pause() }
         current = source
-        self.kind = kind
+        // Видео живёт на своём экране, поэтому полоска внизу продолжает показывать книгу или музыку.
+        if kind != .video { self.kind = kind }
         let c = MPRemoteCommandCenter.shared()
         c.skipForwardCommand.isEnabled = source.usesSkipButtons
         c.skipBackwardCommand.isEnabled = source.usesSkipButtons
         c.changePlaybackPositionCommand.isEnabled = source.canSeek
+    }
+
+    /// Экран видео закрыт: кнопки наушников больше не должны его включать.
+    func release(_ source: AudioSource) {
+        guard current === source else { return }
+        current = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     func pauseAll() { if let c = current, c.isActive { c.pause() } }

@@ -169,18 +169,22 @@ enum WebMusic {
     // MARK: Архив Интернета
 
     /// Поля Архива бывают строкой, числом или списком.
-    private static func text(_ value: Any?) -> String {
+    static func text(_ value: Any?) -> String {
         if let s = value as? String { return s }
         if let n = value as? NSNumber { return n.stringValue }
         if let a = value as? [Any] { return a.map { text($0) }.joined(separator: ", ") }
         return ""
     }
 
-    static func archiveURL(_ query: String, page: Int) -> URL {
-        // Скобки, кавычки и двоеточия в запросе Архив считает командами.
+    /// Скобки, кавычки и двоеточия в запросе Архив считает командами, поэтому оставляем только слова.
+    static func words(_ query: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(.whitespaces)
-        let clean = String(String.UnicodeScalarView(query.unicodeScalars.map { allowed.contains($0) ? $0 : " " }))
+        return String(String.UnicodeScalarView(query.unicodeScalars.map { allowed.contains($0) ? $0 : " " }))
             .split(separator: " ").joined(separator: " ").lowercased()
+    }
+
+    static func archiveURL(_ query: String, page: Int) -> URL {
+        let clean = words(query)
         let q = "(title:(\(clean)) OR creator:(\(clean)) OR subject:(\(clean))) AND mediatype:audio"
             + " AND (collection:netlabels OR collection:etree OR licenseurl:*creativecommons*)"
             + " AND -collection:(librivoxaudio OR podcasts OR audio_bookspoetry OR oldtimeradio OR stream_only OR audio_religion OR audio_news)"

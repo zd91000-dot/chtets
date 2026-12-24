@@ -38,11 +38,11 @@ jobs:
         if: github.job == 'test'
         run: bash scripts/ci_test.sh
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh music
+        run: bash scripts/shot.sh video
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh web
+        run: bash scripts/shot.sh videoWeb
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh webSearch
+        run: bash scripts/shot.sh videoPlay
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh playlist
       - if: github.job == 'test' && always()
