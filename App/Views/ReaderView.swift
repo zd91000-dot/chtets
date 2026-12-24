@@ -209,7 +209,7 @@ struct PlayerPanel: View {
         Button(action: action) { chipLabel(text, image) }
     }
     private func chipLabel(_ text: String, _ image: String) -> some View {
-        Label(text, systemImage: image).font(.subheadline.weight(.medium)).lineLimit(1)
+        Label(text, systemImage: image).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 40)
             .background(Color.primary.opacity(0.07), in: Capsule())
     }
