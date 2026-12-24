@@ -157,7 +157,7 @@ struct MusicView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Раздел", selection: $section) {
-                    Text("Песни").tag(0); Text("Альбомы").tag(1); Text("Авторы").tag(2); Text("Списки").tag(3); Text("Интернет").tag(4)
+                    Text("Песни").tag(0); Text("Альбомы").tag(1); Text("Авторы").tag(2); Text("Списки").tag(3); Text("Онлайн").tag(4)
                 }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                 if let s = music.importing {

@@ -181,6 +181,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
                 guard let url = URL(string: t.web?.stream ?? "") else { fail("Неверный адрес песни."); return }
                 media = VLCMedia(url: url)
                 media.addOption(":network-caching=3000")
+                // Викисклад ограничивает безымянные плееры, поэтому представляемся своим именем.
+                media.addOption(":http-user-agent=Tembr/2.2")
             } else {
                 let url = music.url(t)
                 guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }

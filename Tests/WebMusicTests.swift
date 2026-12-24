@@ -39,7 +39,7 @@ final class MiniServer {
                 }
                 body = file.subdata(in: from..<file.count)
                 let status: String = from > 0 ? "206 Partial Content" : "200 OK"
-                head = "HTTP/1.1 \(status)\r\nContent-Type: audio/mpeg\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\n"
+                head = "HTTP/1.1 \(status)\r\nContent-Type: \(name.hasSuffix("flac") ? "audio/flac" : "audio/mpeg")\r\nAccept-Ranges: bytes\r\nContent-Length: \(body.count)\r\n"
                 if from > 0 { head += "Content-Range: bytes \(from)-\(file.count - 1)/\(file.count)\r\n" }
                 head += "Connection: close\r\n\r\n"
             }
