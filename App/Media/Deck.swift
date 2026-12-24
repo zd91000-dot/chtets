@@ -8,7 +8,10 @@ import MobileVLCKit
 /// Плеер музыки и радио. Движок VLC декодирует все распространённые форматы, включая FLAC, APE, OGG, Opus, WMA и DSD.
 @MainActor
 final class Deck: NSObject, ObservableObject, AudioSource {
-    enum Item: Equatable { case track(Track), station(Station) }
+    enum Item: Equatable {
+        case track(Track), station(Station)
+        var label: String { switch self { case .track(let t): return t.format; case .station(let s): return s.name } }
+    }
 
     @Published private(set) var item: Item?
     @Published private(set) var isActive = false
@@ -43,6 +46,15 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private var retryAt: Date?
     private var pendingSeek = 0.0
     private var waitingSince = Date()
+    private var silentTicks = 0
+    private var restarted = false
+    /// Журнал состояний движка для тестов.
+    private(set) var trace: [String] = []
+    private func note(_ s: String) {
+        #if DEBUG
+        if trace.last != s { trace.append(s) }
+        #endif
+    }
     private let network = NWPathMonitor()
     private var expensive = false
 
@@ -139,6 +151,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     private func start(_ new: Item) {
         item = new
         retries = 0
+        restarted = false
+        note(new.label)
         begin(at: 0)
         if case .track(let t) = new { music.countPlay(t.id) }
     }
@@ -180,6 +194,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         isActive = true
         isBuffering = true
         waitingSince = Date()
+        silentTicks = 0
         pendingSeek = seconds
         startPolling()
         updateNowPlaying()
@@ -294,7 +309,13 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             return
         }
         let state = vlc.state
-        if state == .ended || (state == .stopped && !isBuffering) {
+        note("\(state.rawValue)\(vlc.isPlaying ? "+" : "-")")
+        // VLC назначает файл плееру асинхронно, и первая команда play может прийти раньше него и потеряться.
+        // Повторная команда уже играющему плееру не мешает.
+        if isBuffering, state == .stopped { vlc.play() }
+        // Событие о конце песни может потеряться: две секунды без звука после начала тоже означают конец.
+        silentTicks = isBuffering || vlc.isPlaying || state == .paused ? 0 : silentTicks + 1
+        if state == .ended || silentTicks > 6 || (state == .stopped && !isBuffering) {
             if station != nil { reconnect() }
             else if sleep == .endOfChapter { setSleep(.off); finish() }
             else { step(1, manual: false) }
@@ -302,6 +323,12 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         }
         if state == .error {
             if station != nil { reconnect() } else { fail("Не удалось воспроизвести файл.") }
+            return
+        }
+        if isBuffering, station == nil, !restarted, Date().timeIntervalSince(waitingSince) > 4 {
+            restarted = true
+            note("restart")
+            begin(at: time)
             return
         }
         // Файл или станция так и не зазвучали: не ждём бесконечно.

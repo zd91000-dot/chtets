@@ -245,21 +245,26 @@ final class MediaTests: XCTestCase {
     func testPlaysQueueToTheEnd() async throws {
         let lib = library()
         for f in try files() where ["flac", "opus", "wma"].contains(f.pathExtension) { try await lib.importOne(f) }
-        let deck = Deck(music: lib, radio: RadioStore())
-        deck.prefs = MediaPrefs()
-        deck.prefs.equalizerOn = true
-        deck.prefs.bands[0] = 6
-        deck.play(lib.tracks[0], in: lib.tracks)
-        XCTAssertTrue(deck.isActive)
-        var seen = Set<UUID>()
-        for _ in 0..<400 where deck.isActive {
-            if deck.time > 0.2, let t = deck.track { seen.insert(t.id) }
-            try await Task.sleep(nanoseconds: 100_000_000)
+        // Несколько прогонов: ошибки запуска проявляются не каждый раз.
+        for round in 0..<4 {
+            let deck = Deck(music: lib, radio: RadioStore())
+            deck.prefs = MediaPrefs()
+            deck.prefs.equalizerOn = round % 2 == 0
+            deck.prefs.bands[0] = 6
+            deck.play(lib.tracks[0], in: lib.tracks)
+            XCTAssertTrue(deck.isActive)
+            var seen = Set<UUID>()
+            for _ in 0..<400 where deck.isActive {
+                if deck.time > 0.2, let t = deck.track { seen.insert(t.id) }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            let log = "прогон \(round): " + deck.trace.joined(separator: " ")
+            XCTAssertNil(deck.errorText, log)
+            XCTAssertFalse(deck.isActive, log)
+            XCTAssertEqual(seen.count, 3, log)
+            XCTAssertFalse(deck.trace.contains("restart"), log)
+            deck.prefs = MediaPrefs()
         }
-        XCTAssertNil(deck.errorText)
-        XCTAssertFalse(deck.isActive)
-        XCTAssertEqual(seen.count, 3)
-        deck.prefs = MediaPrefs()
     }
 
     func testQuickSwitchingPlaysLastChosen() async throws {
