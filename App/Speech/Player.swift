@@ -85,6 +85,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
         artwork = library.cover(of: meta).map { img in MPMediaItemArtwork(boundsSize: img.size) { _ in img } }
         load(chapter: min(meta.position.chapter, content.count - 1), sentence: meta.position.sentence)
         library.markOpened(meta.id)
+        if meta.language == "ru", settings.prefs.stress, voiceID.hasPrefix("neural:") { NeuralTTS.shared.warmUpStress() }
     }
 
     func close(ifBook id: UUID) {

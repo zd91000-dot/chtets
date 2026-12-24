@@ -21,6 +21,9 @@ final class NeuralTTS: @unchecked Sendable {
         }
     }
 
+    /// Заранее читает словари ударений, чтобы первая фраза не задержалась.
+    func warmUpStress() { queue.async { Stress.shared.load() } }
+
     /// Освобождает память модели (около 100 МБ).
     func unload() { queue.async { self.release() } }
 

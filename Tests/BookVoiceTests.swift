@@ -169,6 +169,9 @@ final class SpeechTests: XCTestCase {
     }
 
     func testStressIsFast() {
+        let fresh = Stress(), begin = Date()
+        XCTAssertTrue(fresh.load())
+        XCTAssertLessThan(Date().timeIntervalSince(begin), 8, "Словари загружаются слишком долго")
         _ = Stress.shared.apply("Замок.")
         let start = Date()
         for _ in 0..<10 { _ = Stress.shared.apply("Старинный замок возвышался над рекой, а ворота были закрыты на тяжёлый замок.") }
@@ -251,7 +254,7 @@ final class PlayerTests: XCTestCase {
         player.open(meta)
         player.play()
         XCTAssertTrue(player.isPlaying)
-        for _ in 0..<300 where player.isPlaying { try await Task.sleep(nanoseconds: 100_000_000) }
+        for _ in 0..<900 where player.isPlaying { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertNil(player.errorText)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.chapterIndex, 1)

@@ -40,7 +40,7 @@ final class Stress {
 
     // MARK: Загрузка
 
-    private func load() -> Bool {
+    @discardableResult func load() -> Bool {
         if tried { return header != nil }
         tried = true
         guard let root = Bundle.main.url(forResource: "Stress", withExtension: nil) else { return false }
@@ -57,9 +57,12 @@ final class Stress {
                 if p.count == 3, let s = Int(p[1]), let y = Int(p[2]) { exceptions[String(p[0])] = (s, y) }
             }
             for (name, place) in h.tensors where name != "ngrams" && name != "words" {
-                tensors[name] = bytes.withUnsafeBytes { raw in
-                    (0..<place[1]).map { raw.loadUnaligned(fromByteOffset: place[0] + $0 * 4, as: Float.self) }
+                // Копируем блоком: поэлементное чтение заметно задерживало бы первую фразу.
+                var values = [Float](repeating: 0, count: place[1])
+                values.withUnsafeMutableBytes { to in
+                    bytes.withUnsafeBytes { to.copyMemory(from: UnsafeRawBufferPointer(rebasing: $0[place[0]..<(place[0] + place[1] * 4)])) }
                 }
+                tensors[name] = values
             }
             header = h
         } catch { return false }
