@@ -181,34 +181,82 @@ final class SpeechTests: XCTestCase {
 
     /// Спектральные признаки звука (MFCC) по кадрам в 10 мс, без тишины по краям.
     private func features(_ b: AVAudioPCMBuffer) -> [[Double]] {
-        let rate = b.format.sampleRate, x = (0..<Int(b.frameLength)).map { b.floatChannelData![0][$0] }
-        let window = Int(rate * 0.025), hop = Int(rate * 0.01), size = rate > 30000 ? 2048 : 1024
+        let rate: Double = b.format.sampleRate
+        let source = b.floatChannelData![0]
+        let count = Int(b.frameLength)
+        let window = Int(rate * 0.025)
+        let hop = Int(rate * 0.01)
+        let size: Int = rate > 30000 ? 2048 : 1024
+        let half: Int = size / 2
         let dft = vDSP.DFT(count: size, direction: .forward, transformType: .complexComplex, ofType: Float.self)!
-        let hann = (0..<window).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(window - 1))) }
-        func mel(_ f: Double) -> Double { 2595 * log10(1 + f / 700) }
-        let low = mel(100), step = (mel(7000) - low) / 27, zero = [Float](repeating: 0, count: size)
-        var energy: [Double] = [], bands: [[Double]] = []
-        for start in stride(from: 0, to: x.count - window, by: hop) {
-            let part = zip(x[start..<(start + window)], hann).map { $0 * $1 } + [Float](repeating: 0, count: size - window)
-            let f = dft.transform(real: part, imaginary: zero)
-            let power = (0...(size / 2)).map { Double(f.real[$0] * f.real[$0] + f.imaginary[$0] * f.imaginary[$0]) }
-            energy.append(power.reduce(0, +))
+        var hann = [Float](repeating: 0, count: window)
+        for i in 0..<window {
+            let phase: Double = 2.0 * Double.pi * Double(i) / Double(window - 1)
+            hann[i] = Float(0.5 - 0.5 * cos(phase))
+        }
+        func mel(_ f: Double) -> Double { return 2595.0 * log10(1.0 + f / 700.0) }
+        let low: Double = mel(100)
+        let step: Double = (mel(7000) - low) / 27.0
+        var places = [Double](repeating: 0, count: half + 1)
+        for i in 0...half {
+            let hertz: Double = Double(i) * rate / Double(size)
+            places[i] = (mel(hertz) - low) / step
+        }
+        let zero = [Float](repeating: 0, count: size)
+        var energy: [Double] = []
+        var bands: [[Double]] = []
+        var start = 0
+        while start + window < count {
+            var part = zero
+            for i in 0..<window { part[i] = source[start + i] * hann[i] }
+            var re = zero
+            var im = zero
+            dft.transform(inputReal: part, inputImaginary: zero, outputReal: &re, outputImaginary: &im)
+            var sum: Double = 0
             var v = [Double](repeating: 0, count: 26)
-            for (i, e) in power.enumerated() {
-                let at = (mel(Double(i) * rate / Double(size)) - low) / step
-                for k in [Int(at.rounded(.down)), Int(at.rounded(.down)) + 1] where (1...26).contains(k) { v[k - 1] += e * max(0, 1 - abs(at - Double(k))) }
+            for i in 0...half {
+                let r = Double(re[i])
+                let m = Double(im[i])
+                let e: Double = r * r + m * m
+                sum += e
+                let at: Double = places[i]
+                let left = Int(floor(at))
+                let share: Double = at - Double(left)
+                if left >= 1 && left <= 26 { v[left - 1] += e * (1.0 - share) }
+                if left >= 0 && left <= 25 { v[left] += e * share }
             }
+            energy.append(sum)
             bands.append(v)
+            start += hop
         }
-        let top = energy.max() ?? 0
-        guard let first = energy.firstIndex(where: { $0 > top / 1000 }), let last = energy.lastIndex(where: { $0 > top / 1000 }) else { return [] }
-        var out = bands[first...last].map { v in
-            (0..<12).map { c in (0..<26).reduce(0.0) { $0 + log(v[$1] + 1e-6 * top) * cos(Double.pi * (Double($1) + 0.5) * Double(c) / 26) } }
+        let top: Double = energy.max() ?? 0
+        let limit: Double = top / 1000.0
+        guard let first = energy.firstIndex(where: { $0 > limit }), let last = energy.lastIndex(where: { $0 > limit }) else { return [] }
+        var out: [[Double]] = []
+        for v in bands[first...last] {
+            var row = [Double](repeating: 0, count: 12)
+            for k in 0..<26 {
+                let value: Double = log(v[k] + 1e-6 * top)
+                for c in 0..<12 {
+                    let phase: Double = Double.pi * (Double(k) + 0.5) * Double(c) / 26.0
+                    row[c] += value * cos(phase)
+                }
+            }
+            out.append(row)
         }
+        let n = Double(out.count)
         for c in 0..<12 {
-            let mean = out.reduce(0) { $0 + $1[c] } / Double(out.count)
-            let dev = sqrt(out.reduce(0) { $0 + pow($1[c] - mean, 2) } / Double(out.count)) + 1e-6
-            for i in out.indices { out[i][c] = (out[i][c] - mean) / dev * (c == 0 ? 2 : 1) }
+            var mean: Double = 0
+            for row in out { mean += row[c] }
+            mean /= n
+            var spread: Double = 0
+            for row in out {
+                let d: Double = row[c] - mean
+                spread += d * d
+            }
+            let dev: Double = (spread / n).squareRoot() + 1e-6
+            let weight: Double = c == 0 ? 2 : 1
+            for i in out.indices { out[i][c] = (out[i][c] - mean) / dev * weight }
         }
         return out
     }
@@ -221,8 +269,12 @@ final class SpeechTests: XCTestCase {
             var new = [Double](repeating: 1e9, count: b.count + 1)
             for (j, y) in b.enumerated() {
                 var d = 0.0
-                for c in 0..<12 { d += (x[c] - y[c]) * (x[c] - y[c]) }
-                new[j + 1] = sqrt(d) + min(old[j + 1] + 0.5, new[j] + 0.5, old[j])
+                for c in 0..<12 {
+                    let gap: Double = x[c] - y[c]
+                    d += gap * gap
+                }
+                let side: Double = min(old[j + 1], new[j]) + 0.5
+                new[j + 1] = d.squareRoot() + min(side, old[j])
             }
             old = new
         }
@@ -247,7 +299,8 @@ final class SpeechTests: XCTestCase {
                     var sum = 0.0
                     for _ in 0..<2 {
                         let x = try await say(word, voice)
-                        sum += first.reduce(0) { $0 + distance(x, $1) } - second.reduce(0) { $0 + distance(x, $1) }
+                        for sample in first { sum += distance(x, sample) }
+                        for sample in second { sum -= distance(x, sample) }
                     }
                     return sum
                 }
