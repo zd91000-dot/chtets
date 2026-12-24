@@ -6,8 +6,12 @@ import json,sys
 d=json.load(sys.stdin)['devices']
 print([x['udid'] for k in sorted(d) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')][-1])")
 xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID"
-xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO test > out/test.log 2>&1
+bash scripts/watch_hang.sh &
+WATCH=$!
+xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -destination "id=$ID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 600 test > out/test.log 2>&1
 STATUS=$?
+kill $WATCH
 grep -E "error:|Test Case.*(passed|failed)|TEST (SUCCEEDED|FAILED)" out/test.log
 grep "^WEB " out/test.log | head -10 | sed 's/^/::notice title=web::/'
 [ $STATUS -eq 0 ] || bash scripts/annotate.sh out/test.log

@@ -38,6 +38,8 @@ jobs:
         if: github.job == 'test'
         run: bash scripts/ci_test.sh
       - if: github.job == 'test' && always()
+        run: bash scripts/show_hang.sh
+      - if: github.job == 'test' && always()
         run: bash scripts/shot.sh video
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh videoWeb

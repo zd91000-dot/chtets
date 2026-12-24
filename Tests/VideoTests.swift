@@ -27,6 +27,7 @@ final class VideoTests: XCTestCase {
 
     /// Каждый формат добавляется в приложение и действительно играет.
     func testEveryFormat() async throws {
+        executionTimeAllowance = 540
         let lib = library()
         let all = try FileManager.default.contentsOfDirectory(at: try folder(), includingPropertiesForKeys: nil)
             .filter { VideoLibrary.isVideo($0) && !$0.lastPathComponent.hasPrefix("long") }
@@ -205,6 +206,7 @@ final class VideoTests: XCTestCase {
 
     /// Настоящие каталоги: поиск и просмотр первых найденных видео.
     func testLiveVideoCatalogs() async throws {
+        executionTimeAllowance = 540
         let lib = library()
         let cinema = player(lib)
         var report: [String] = []
