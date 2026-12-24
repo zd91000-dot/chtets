@@ -1,5 +1,6 @@
 import XCTest
 import PDFKit
+import AVFoundation
 @testable import BookVoice
 
 final class ParserTests: XCTestCase {
