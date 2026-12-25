@@ -173,6 +173,24 @@ final class VisualTests: XCTestCase {
         XCTAssertEqual(Set(VisualScene.all.map(\.id)).count, VisualScene.all.count)
     }
 
+    /// Цвета на экране те же, что в файле: песок на закате красный, море днём голубое.
+    func testPictureColors() throws {
+        guard let device = VisualShader.device, let queue = device.makeCommandQueue() else { throw XCTSkip("Нет видеокарты") }
+        func average(_ file: String) throws -> (r: Int, b: Int) {
+            let p = try XCTUnwrap(NaturePhoto.bundled.first { $0.file == file }, file)
+            let t = try XCTUnwrap(NatureSlides.texture(try XCTUnwrap(p.url), queue), file)
+            XCTAssertGreaterThanOrEqual(t.height, 2600)
+            let side = 64
+            var sum = (r: 0, b: 0), px = [UInt8](repeating: 0, count: side * side * 4)
+            t.getBytes(&px, bytesPerRow: side * 4, from: MTLRegionMake2D(t.width / 2, t.height - 200, side, side), mipmapLevel: 0)
+            for i in stride(from: 0, to: px.count, by: 4) { sum.r += Int(px[i]); sum.b += Int(px[i + 2]) }
+            return (sum.r / (side * side), sum.b / (side * side))
+        }
+        let sand = try average("beach-2.webp"), sea = try average("sea-1.webp")
+        XCTAssertGreaterThan(sand.r, sand.b + 40)
+        XCTAssertGreaterThan(sea.b, sea.r + 40)
+    }
+
     func testSharpness() {
         XCTAssertEqual(VisualRenderer.range("max", native: 3, isPhoto: true).low, 3)
         XCTAssertEqual(VisualRenderer.range("max", native: 3, isPhoto: false).top, 3)

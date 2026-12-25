@@ -96,7 +96,7 @@ final class NatureSlides {
     static let fade = 2.6
 
     private let device: MTLDevice
-    private let loader: MTKTextureLoader
+    private let queue: MTLCommandQueue?
     private var key = ""
     private var order: [NaturePhoto] = []
     private var at = 0
@@ -108,7 +108,7 @@ final class NatureSlides {
 
     init(_ device: MTLDevice) {
         self.device = device
-        loader = MTKTextureLoader(device: device)
+        queue = device.makeCommandQueue()
     }
 
     func set(_ key: String, _ photos: [NaturePhoto]) {
@@ -130,18 +130,34 @@ final class NatureSlides {
         let photo = order[at % order.count], mine = key
         at += 1
         guard let url = photo.url else { loading = false; failures += 1; return }
-        let options: [MTKTextureLoader.Option: Any] = [.SRGB: false, .generateMipmaps: true, .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue)]
-        let loader = self.loader
+        guard let queue else { return }
         // Картина в полном разрешении раскрывается в фоне, чтобы заставка не дёргалась.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let image = (try? Data(contentsOf: url)).flatMap { NatureStore.shrink($0) }
-            let texture = image.flatMap { try? loader.newTexture(cgImage: $0, options: options) }
+            let texture = Self.texture(url, queue)
             DispatchQueue.main.async {
                 guard let self, self.key == mine else { return }
                 self.loading = false
                 if let texture { self.ready = (photo, texture); self.failures = 0 } else { self.failures += 1 }
             }
         }
+    }
+
+    /// Раскладывает картинку в точки с известным порядком цветов: MTKTextureLoader у WebP путал красный с синим.
+    static func texture(_ url: URL, _ queue: MTLCommandQueue) -> MTLTexture? {
+        guard let data = try? Data(contentsOf: url), let image = NatureStore.shrink(data) else { return nil }
+        let w = image.width, h = image.height
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: true)
+        guard let bytes = c.data, let t = queue.device.makeTexture(descriptor: d) else { return nil }
+        t.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: w * 4)
+        guard let b = queue.makeCommandBuffer(), let mips = b.makeBlitCommandEncoder() else { return nil }
+        mips.generateMipmaps(for: t)
+        mips.endEncoding()
+        b.commit()
+        b.waitUntilCompleted()
+        return t
     }
 
     /// every: сколько секунд держать снимок, 0 не менять. Возвращает долю наплыва.
