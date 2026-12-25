@@ -58,7 +58,8 @@ final class NeuralTTS: @unchecked Sendable {
             config.model.supertonic.unicode_indexer = file("unicode_indexer.bin")
             config.model.supertonic.voice_style = file("voice.bin")
         } else {
-            config.model.vits.model = file("model.onnx")
+            guard let onnx = VoicePack.model(key, in: model) else { return false }
+            config.model.vits.model = c(onnx.path)
             config.model.vits.tokens = file("tokens.txt")
             config.model.vits.data_dir = c(root.appendingPathComponent("espeak-ng-data").path)
             config.model.vits.noise_scale = 0.667

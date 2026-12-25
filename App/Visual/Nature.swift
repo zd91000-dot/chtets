@@ -3,7 +3,7 @@ import MetalKit
 import AVFoundation
 import ImageIO
 
-/// Снимок природы и то, как его оживлять.
+/// Пейзаж заставки и то, как его оживлять. Встроенные пейзажи рассчитаны программой scripts/nature.
 struct NaturePhoto: Codable, Equatable {
     var file: String
     var theme: String
@@ -12,15 +12,11 @@ struct NaturePhoto: Codable, Equatable {
     /// До какой высоты снизу (0...1) на снимке вода.
     var water: Double
     var effect: Int
-    var title: String
-    var author: String
-    var license: String
-    var page: String
 
     var url: URL? { file.hasPrefix("/") ? URL(fileURLWithPath: file) : Bundle.main.url(forResource: "Nature/" + file, withExtension: nil) }
 
     static let bundled: [NaturePhoto] = {
-        guard let u = Bundle.main.url(forResource: "Nature/photos", withExtension: "json"), let d = try? Data(contentsOf: u) else { return [] }
+        guard let u = Bundle.main.url(forResource: "Nature/scenes", withExtension: "json"), let d = try? Data(contentsOf: u) else { return [] }
         return (try? JSONDecoder().decode([NaturePhoto].self, from: d)) ?? []
     }()
 }
@@ -82,7 +78,7 @@ final class NatureStore: ObservableObject {
     func photos(_ scene: VisualScene) -> [NaturePhoto] {
         switch scene.theme {
         case "": return []
-        case "own": return own.map { NaturePhoto(file: $0.path, theme: "own", focus: 0.5, water: 0, effect: 3, title: "", author: "", license: "", page: "") }
+        case "own": return own.map { NaturePhoto(file: $0.path, theme: "own", focus: 0.5, water: 0, effect: 3) }
         case "all": return NaturePhoto.bundled
         default: return NaturePhoto.bundled.filter { $0.theme == scene.theme }
         }
@@ -204,19 +200,4 @@ struct LoopingVideo: UIViewRepresentable {
     func makeUIView(context: Context) -> Screen { let v = Screen(); v.backgroundColor = .black; v.isUserInteractionEnabled = false; v.show(url); return v }
     func updateUIView(_ v: Screen, context: Context) { v.show(url) }
     static func dismantleUIView(_ v: Screen, coordinator: ()) { v.stop() }
-}
-
-/// Кто снял фотографии: этого требуют их лицензии.
-struct NatureCredits: View {
-    var body: some View {
-        List(NaturePhoto.bundled, id: \.file) { p in
-            VStack(alignment: .leading, spacing: 3) {
-                Text(p.title)
-                Text("\(p.author) · \(p.license)").font(.footnote).foregroundStyle(.secondary)
-                if let u = URL(string: p.page) { Link("Открыть на Викискладе", destination: u).font(.footnote) }
-            }
-        }
-        .navigationTitle("Авторы фотографий")
-        .overlay { if NaturePhoto.bundled.isEmpty { Text("Фотографий нет").foregroundStyle(.secondary) } }
-    }
 }

@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         id: vendor
-        with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh', 'scripts/mix_voices.py') }}" }
+        with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh', 'scripts/mix_voices.py', 'scripts/pack_voice.py') }}" }
       - if: steps.vendor.outputs.cache-hit != 'true'
         run: bash scripts/fetch_vendor.sh
       # Правила чтения быстрых голосов с поддержкой знака ударения.
-      - run: cp Stress/ru_dict Vendor/Voices/espeak-ng-data/ru_dict
+      - run: cp Espeak/ru_dict Vendor/Voices/espeak-ng-data/ru_dict
       - run: python3 scripts/make_fixtures.py && brew install --quiet xcodegen && xcodegen generate
       - name: Сборка IPA
         if: github.job == 'ipa'
@@ -28,9 +28,22 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E 'error:|warning: .*App/|BUILD' || true
           grep -q 'BUILD SUCCEEDED' build.log || { bash scripts/annotate.sh build.log; exit 1; }
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/BookVoice.app Payload/
+          A=Payload/BookVoice.app
+          before=$(du -sk $A | cut -f1)
+          # Отладочные таблицы движков в работе не нужны.
+          for f in $A/BookVoice $A/Frameworks/*.framework; do
+            b=$f; [ -d "$f" ] && b="$f/$(basename "$f" .framework)"
+            lipo -info "$b"; ls -l "$b"
+            if lipo -archs "$b" | grep -q ' '; then lipo -thin arm64 "$b" -output "$b.thin" && mv "$b.thin" "$b"; fi
+            xcrun bitcode_strip -r "$b" -o "$b" || true
+            xcrun strip -x "$b"; chmod +x "$b"; ls -l "$b"
+          done
+          rm -rf $A/Frameworks/*.framework/Headers $A/Frameworks/*.framework/Modules
+          echo "::notice::Размер программы: было $((before / 1024)) МБ, стало $(du -sm $A | cut -f1) МБ. $(du -sk $A/* $A/Frameworks/* $A/Voices/* | sort -rn | head -16 | awk '{n=$2; sub(/.*BookVoice.app\//, "", n); printf "%s %d; ", n, $1/1024}')"
+          test ! -e $A/Stress/ru_dict && test -f $A/Voices/espeak-ng-data/ru_dict && test -f $A/Voices/irina/model.pack && test -f $A/Nature/scenes.json
           test -f Payload/BookVoice.app/Voices/supertonic/voice.bin && test -f Payload/BookVoice.app/Stress/model.bin && test -f Payload/BookVoice.app/Backdrops/rain.m4a && ls Payload/BookVoice.app/Frameworks
-          zip -qry Chtets.ipa Payload
-          ls -lh Chtets.ipa
+          zip -9qry Chtets.ipa Payload
+          echo "::notice::Файл для установки: $(du -m Chtets.ipa | cut -f1) МБ"
       - if: github.job == 'ipa'
         uses: actions/upload-artifact@v4
         with: { name: "Chtets-ipa-${{ matrix.os }}", path: Chtets.ipa, compression-level: 0 }

@@ -158,21 +158,43 @@ final class VisualTests: XCTestCase {
         ear.close()
     }
 
-    /// Снимки на месте, у каждого есть автор и лицензия, в каждой теме есть что показать.
-    func testNaturePhotos() throws {
+    /// Пейзажи на месте и достаточно крупные, в каждой теме есть что показать.
+    func testNatureScenes() throws {
         let list = NaturePhoto.bundled
-        XCTAssertGreaterThan(list.count, 30)
+        XCTAssertGreaterThan(list.count, 20)
         for p in list {
             let u = try XCTUnwrap(p.url, p.file)
-            let data = try Data(contentsOf: u)
-            let i = try XCTUnwrap(NatureStore.shrink(data, side: 3000), p.file)
+            let i = try XCTUnwrap(NatureStore.shrink(try Data(contentsOf: u), side: 3000), p.file)
             XCTAssertGreaterThanOrEqual(min(i.width, i.height), 1200, p.file)
-            XCTAssertFalse(p.author.isEmpty || p.license.isEmpty || p.page.isEmpty, p.file)
         }
         for s in VisualScene.nature where !["own", "video", "all"].contains(s.theme) {
             XCTAssertGreaterThanOrEqual(list.filter { $0.theme == s.theme }.count, 2, s.name)
         }
         XCTAssertEqual(Set(VisualScene.all.map(\.id)).count, VisualScene.all.count)
+    }
+
+    /// Сжатый голос разворачивается в файл заявленного размера, повреждённый отклоняется.
+    func testVoicePack() throws {
+        for v in VoiceCatalog.fast {
+            let folder = try XCTUnwrap(VoiceCatalog.modelFolder(v.key), v.key)
+            let model = try XCTUnwrap(VoicePack.model(v.key, in: folder), v.key)
+            let size = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: model.path)[.size] as? Int)
+            XCTAssertGreaterThan(size, 60_000_000, v.key)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: VoicePack.folder.path).count, 1)
+        }
+        // Два обычных байта, затем 33 числа в двух блоках: множители 0,5 и 2.
+        var d = Data("TVP1".utf8)
+        func put<T>(_ x: T) { withUnsafeBytes(of: x) { d.append(contentsOf: $0) } }
+        put(UInt32(2 + 33 * 4 + 1)); put(UInt32(2)); put(UInt32(33)); d.append(contentsOf: [7, 8])
+        put(Float(0.5)); put(Float(2))
+        for n in 0..<64 { put(Int8(n < 32 ? n - 16 : (n == 32 ? -3 : 0))) }
+        put(UInt32(1)); put(UInt32(0)); d.append(9)
+        let out = try XCTUnwrap(VoicePack.unpack(d))
+        XCTAssertEqual(out.count, 135)
+        XCTAssertEqual([out[0], out[1], out[134]], [7, 8, 9])
+        let floats = (0..<33).map { i in out.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 2 + i * 4, as: Float.self) } }
+        XCTAssertEqual(floats, (0..<32).map { Float($0 - 16) * 0.5 } + [-6])
+        XCTAssertNil(VoicePack.unpack(d.dropLast(20)))
     }
 
     /// Снимки сменяют друг друга наплывом, без пустого экрана между ними.

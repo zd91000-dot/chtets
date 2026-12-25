@@ -7,6 +7,8 @@ FW=sherpa-onnx-v1.13.8-ios-shared-onnxruntime-static.xcframework.zip
 SHA=e259a7d3b38ad7dec49bb078252a30bb42ede8355e2bb130cf8c1c78ed131f75
 rm -rf Vendor && mkdir -p Vendor/Voices
 TMP=$(mktemp -d)
+python3 -m venv "$TMP/py" && "$TMP/py/bin/pip" install -q numpy
+PY="$TMP/py/bin/python3"
 get() { curl -fsSL --retry 4 -o "$2" "$1"; }
 
 get "$BASE/xcframework/$FW" "$TMP/fw.zip"
@@ -20,7 +22,8 @@ voice() {
   get "$BASE/tts-models/vits-piper-$name-medium.tar.bz2" "$dir.tar.bz2"
   tar xjf "$dir.tar.bz2" -C "$dir" --strip-components 1
   mkdir "Vendor/Voices/$key"
-  mv "$dir/$name-medium.onnx" "Vendor/Voices/$key/model.onnx"
+  "$PY" scripts/pack_voice.py "$dir/$name-medium.onnx" "Vendor/Voices/$key/model.pack"
+  rm "$dir.tar.bz2" "$dir/$name-medium.onnx"
   mv "$dir/tokens.txt" "Vendor/Voices/$key/"
 }
 voice ru_RU-irina irina & A=$!
@@ -42,7 +45,10 @@ vlc() {
 live & E=$!
 vlc & F=$!
 for p in $A $B $C $D $E $F; do wait "$p"; done
-mv "$TMP/irina/espeak-ng-data" Vendor/Voices/espeak-ng-data
+# Быстрые голоса только русские, остальные языки espeak-ng не нужны. Словарь ru_dict – свой, из папки Espeak.
+E=Vendor/Voices/espeak-ng-data
+mkdir -p $E/lang/zle
+for f in phondata phonindex phontab intonations lang/zle/ru; do mv "$TMP/irina/espeak-ng-data/$f" $E/$f; done
 rm -rf "$TMP"
 find Vendor -maxdepth 3 -name '*.plist' -o -maxdepth 3 -name '*.onnx' | sort
 du -sh Vendor

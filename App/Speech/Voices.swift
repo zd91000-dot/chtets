@@ -52,7 +52,7 @@ enum VoiceCatalog {
     static func modelFolder(_ key: String) -> URL? {
         let isLive = liveNumber(key) != nil
         guard let f = folder?.appendingPathComponent(isLive ? "supertonic" : key),
-              FileManager.default.fileExists(atPath: f.appendingPathComponent(isLive ? "voice.bin" : "model.onnx").path) else { return nil }
+              FileManager.default.fileExists(atPath: f.appendingPathComponent(isLive ? "voice.bin" : "model.pack").path) else { return nil }
         return f
     }
 

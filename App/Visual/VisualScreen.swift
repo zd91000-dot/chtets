@@ -144,7 +144,7 @@ struct VisualScreen: View {
             button("xmark", "Закрыть заставку") { dismiss() }
             Spacer()
             button("chevron.left", "Предыдущая заставка") { step(-1) }
-            Text(VisualScene.named(visual.prefs.scene).name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(VisualScene.named(visual.prefs.scene).name).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
             button("chevron.right", "Следующая заставка") { step(1) }
             Spacer()
             RoutePicker().frame(width: 42, height: 44).accessibilityLabel("Выбрать устройство")
@@ -344,7 +344,7 @@ struct VisualSettings: View {
     private var photo: some View {
         Section {
             if current.isPhoto {
-                Picker("Менять снимок", selection: $visual.prefs.photoEvery) {
+                Picker("Менять картину", selection: $visual.prefs.photoEvery) {
                     Text("Не менять").tag(0)
                     ForEach([10, 20, 30], id: \.self) { Text("Раз в \($0) с").tag($0) }
                     Text("Раз в минуту").tag(60); Text("Раз в 3 минуты").tag(180)
@@ -360,8 +360,7 @@ struct VisualSettings: View {
                 slider("Окраска палитрой", $visual.prefs.photoTint, 0...1, 0)
             }
             slider("Затемнение", $visual.prefs.photoDim, 0...1, 0.25)
-            NavigationLink("Авторы фотографий") { NatureCredits() }
-        } header: { Text("Фото и видео") }
+        } header: { Text("Картина") }
     }
 
     private var colors: some View {
