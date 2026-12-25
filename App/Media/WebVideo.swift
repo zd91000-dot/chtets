@@ -76,8 +76,10 @@ enum WebVideo {
     // MARK: PeerTube
 
     private static func sepia(_ query: [(String, String)], page: Int) async throws -> [WebVideoItem] {
-        let q = query + [("start", String(page * 24)), ("count", "24"), ("nsfw", "false"), ("isLive", "false")]
         let language = query.first { $0.0 == "languageOneOf[]" }?.1 ?? ""
+        // Среди «русских» до двух третей роликов на других языках, поэтому берём с запасом.
+        let count = ["ru", "uk"].contains(language) ? 80 : 24
+        let q = query + [("start", String(page * count)), ("count", String(count)), ("nsfw", "false"), ("isLive", "false")]
         return try peertube(await WebMusic.get(WebMusic.url("https://sepiasearch.org/api/v1/search/videos", q))).filter { VideoLanguage.fits($0, language) }
     }
 
