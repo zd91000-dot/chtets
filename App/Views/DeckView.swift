@@ -22,12 +22,13 @@ struct DeckView: View {
     @State private var showSettings = false
     @State private var showEqualizer = false
     @State private var showQueue = false
+    @State private var showModes = false
     @State private var showVisual = false
     @State private var showVisualSettings = false
     @State private var touched = Date()
     @EnvironmentObject private var visual: VisualStore
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private var isCovered: Bool { showVisual || showVisualSettings || showSettings || showEqualizer || showQueue || dragging != nil }
+    private var isCovered: Bool { showVisual || showVisualSettings || showSettings || showEqualizer || showQueue || showModes || dragging != nil }
 
     var body: some View {
         GeometryReader { g in
@@ -79,9 +80,11 @@ struct DeckView: View {
         .sheet(isPresented: $showEqualizer) { NavigationStack { EqualizerView().sheetTitle("Эквалайзер") } }
         .sheet(isPresented: $showQueue) {
             NavigationStack {
-                List(deck.queue) { t in TrackRow(track: t, list: deck.queue) }.listStyle(.plain).sheetTitle("Очередь")
+                QueueList().sheetTitle("Очередь")
             }
         }
+        .sheet(isPresented: $showModes) { NavigationStack { PlayModes().sheetTitle("Режим") }.presentationDetents([.medium, .large]) }
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-playModes") { showModes = true } }
         .alert("Воспроизведение", isPresented: Binding(get: { deck.errorText != nil }, set: { if !$0 { deck.errorText = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(deck.errorText ?? "") }
@@ -143,10 +146,10 @@ struct DeckView: View {
     private var controls: some View {
         HStack {
             if deck.canSeek {
-                Button { deck.setShuffle(!deck.prefs.shuffle) } label: {
-                    Image(systemName: "shuffle").font(.title3).frame(width: 44, height: 44).foregroundStyle(deck.prefs.shuffle ? Color.accentColor : .secondary)
+                Button { deck.setOrder(deck.prefs.playOrder.isRandom ? .straight : .shuffle) } label: {
+                    Image(systemName: "shuffle").font(.title3).frame(width: 44, height: 44).foregroundStyle(deck.prefs.playOrder.isRandom ? Color.accentColor : .secondary)
                 }
-                .accessibilityLabel(deck.prefs.shuffle ? "Не перемешивать" : "Перемешать")
+                .accessibilityLabel(deck.prefs.playOrder.isRandom ? "Не перемешивать" : "Перемешать")
                 Spacer()
             }
             icon("backward.fill", "Назад", .title) { deck.previous() }
@@ -166,15 +169,25 @@ struct DeckView: View {
                 Button {
                     deck.prefs.repeatMode = deck.prefs.repeatMode == .off ? .all : deck.prefs.repeatMode == .all ? .one : .off
                 } label: {
-                    Image(systemName: deck.prefs.repeatMode == .one ? "repeat.1" : "repeat").font(.title3).frame(width: 44, height: 44)
+                    Image(systemName: deck.prefs.repeatMode == .off ? "repeat" : deck.prefs.repeatMode.icon).font(.title3).frame(width: 44, height: 44)
                         .foregroundStyle(deck.prefs.repeatMode == .off ? .secondary : Color.accentColor)
                 }
-                .accessibilityLabel(deck.prefs.repeatMode == .off ? "Повтор выключен" : deck.prefs.repeatMode == .all ? "Повтор всех" : "Повтор одной")
+                .accessibilityLabel("Повтор: " + deck.prefs.repeatMode.title)
             }
         }
     }
 
     private var options: some View {
+        VStack(spacing: 8) {
+            if deck.canSeek {
+                Button { showModes = true } label: { chip("\(deck.prefs.playOrder.short), \(deck.prefs.repeatMode.short)", deck.prefs.playOrder.icon) }
+                    .accessibilityLabel("Режим: \(deck.prefs.playOrder.title), \(deck.prefs.repeatMode.title)")
+            }
+            tools
+        }
+    }
+
+    private var tools: some View {
         HStack(spacing: 8) {
             Button { showEqualizer = true } label: { chip(deck.prefs.equalizerOn ? "Звук: вкл." : "Эквалайзер", "slider.vertical.3") }
             Menu {
@@ -293,10 +306,9 @@ struct MediaSettings: View {
                         }
                         Slider(value: $deck.prefs.speed, in: 0.5...2, step: 0.05).accessibilityLabel("Скорость")
                     }
-                    Picker("Повтор", selection: $deck.prefs.repeatMode) {
-                        Text("Нет").tag(RepeatMode.off); Text("Все").tag(RepeatMode.all); Text("Одна песня").tag(RepeatMode.one)
+                    NavigationLink { PlayModes().navigationTitle("Режим") } label: {
+                        HStack { Text("Порядок и повтор"); Spacer(); Text(deck.prefs.playOrder.short).foregroundStyle(.secondary) }
                     }
-                    Toggle("Перемешивать", isOn: Binding(get: { deck.prefs.shuffle }, set: { deck.setShuffle($0) }))
                 }
             }
             if !isRadio {

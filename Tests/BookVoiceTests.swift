@@ -531,6 +531,81 @@ final class MediaTests: XCTestCase {
         deck.prefs = MediaPrefs()
     }
 
+    private func songs(_ artists: [String]) -> [Track] {
+        artists.enumerated().map { i, a in
+            Track(title: "\(i)", artist: a, album: "Альбом " + a, number: 100 - i, file: "\(i).mp3", format: "MP3",
+                  added: Date(timeIntervalSince1970: Double(i)), favorite: i == 4, plays: [3, 1, 2, 0, 1, 5][i % 6])
+        }
+    }
+
+    func testPlayOrders() {
+        let list = songs(["А", "Б", "А", "В", "Б", "А"]), t = list[2]
+        for o in PlayOrder.allCases {
+            let r = o.arrange(list, first: t)
+            XCTAssertEqual(Set(r.map(\.id)), Set(list.map(\.id)), o.rawValue)
+            XCTAssertEqual(r.count, list.count, o.rawValue)
+            XCTAssertEqual(o.arrange([], first: nil).count, 0)
+            XCTAssertEqual(o.arrange([t], first: t), [t])
+        }
+        func names(_ o: PlayOrder, _ first: Track?) -> String { o.arrange(list, first: first).map(\.title).joined() }
+        XCTAssertEqual(names(.straight, t), "012345")
+        XCTAssertEqual(names(.reverse, t), "543210")
+        XCTAssertEqual(names(.fresh, nil), "543210")
+        XCTAssertEqual(names(.fresh, t), "254310")
+        XCTAssertEqual(names(.rare, nil), "314205")
+        XCTAssertEqual(names(.loved, nil), "450213")
+        for _ in 0..<300 {
+            XCTAssertEqual(names(.shuffle, t).first, "2")
+            // Альбом выбранной песни идёт первым и целиком, внутри по номерам.
+            XCTAssertTrue(names(.albums, t).hasPrefix("520"))
+            // Три песни одного автора из шести всегда можно развести.
+            let mixed = PlayOrder.mixed.arrange(list, first: t).map(\.artist)
+            XCTAssertFalse(zip(mixed, mixed.dropFirst()).contains { $0 == $1 }, "\(mixed)")
+        }
+        XCTAssertGreaterThan(Set((0..<50).map { _ in names(.shuffle, nil) }).count, 5)
+        // Один автор на весь список: чередовать нечего, но песни не теряются.
+        XCTAssertEqual(PlayOrder.mixed.arrange(songs(["А", "А", "А"]), first: nil).count, 3)
+    }
+
+    /// Режимы на настоящем движке: обратный порядок, «одна и стоп», новый круг, правка очереди.
+    func testPlayModes() async throws {
+        let lib = library()
+        for f in try files() where ["flac", "mp3", "wav", "ogg"].contains(f.pathExtension) { try await lib.importOne(f) }
+        let list = lib.tracks
+        let deck = Deck(music: lib, radio: RadioStore())
+        deck.prefs = MediaPrefs()
+        deck.setOrder(.reverse)
+        deck.playAll(list)
+        XCTAssertEqual(deck.track?.id, list.last?.id)
+        for _ in 0..<300 where deck.isActive { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertEqual(deck.trace.filter { $0.first!.isLetter }, list.reversed().map(\.format))
+
+        deck.setOrder(.straight)
+        deck.prefs.repeatMode = .single
+        deck.playAll(list)
+        for _ in 0..<150 where deck.isActive { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertFalse(deck.isActive)
+        XCTAssertEqual(deck.track?.id, list[0].id)
+
+        deck.prefs.repeatMode = .all
+        deck.shufflePlay(list)
+        XCTAssertEqual(deck.prefs.playOrder, .shuffle)
+        deck.jump(to: deck.order[3])
+        let last = deck.track?.id
+        deck.next()
+        XCTAssertNotEqual(deck.track?.id, last)
+        XCTAssertEqual(deck.order.first?.id, deck.track?.id)
+        XCTAssertEqual(Set(deck.order.map(\.id)), Set(list.map(\.id)))
+
+        // Играющую песню убрать из очереди нельзя, остальные можно.
+        deck.removeFromOrder(IndexSet([0, 1]))
+        XCTAssertEqual(deck.order.count, 3)
+        XCTAssertEqual(deck.order.first?.id, deck.track?.id)
+        deck.pause()
+        deck.prefs = MediaPrefs()
+        XCTAssertNil(deck.errorText)
+    }
+
     func testBookAndMusicDoNotOverlap() async throws {
         let lib = library()
         try await lib.importOne(try XCTUnwrap(files().first { $0.pathExtension == "wav" }))

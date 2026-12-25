@@ -14,6 +14,7 @@ struct RootView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var deck: Deck
     @EnvironmentObject private var player: Player
+    @EnvironmentObject private var music: MusicLibrary
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -43,6 +44,14 @@ struct RootView: View {
                 router.deck = true
             }
             if args.contains(where: { $0.hasPrefix("-video") }) { router.tab = 3 }
+            if let i = args.firstIndex(of: "-playSong"), args.indices.contains(i + 1) {
+                router.tab = 1
+                Task {
+                    guard let t = try? await music.importOne(URL(fileURLWithPath: args[i + 1])) else { return }
+                    deck.play(t, in: music.tracks)
+                    router.deck = true
+                }
+            }
         }
     }
 }

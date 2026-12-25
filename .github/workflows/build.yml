@@ -55,9 +55,9 @@ jobs:
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh videoPlay
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh videoFeed
+        run: bash scripts/shot.sh playDeck
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh videoWeb
+        run: bash scripts/shot.sh playModes
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh visual
       - if: github.job == 'test' && always()

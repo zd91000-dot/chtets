@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 import Network
-import UIKit
+import SwiftUI
 import MobileVLCKit
 
 /// Плеер музыки и радио. Движок VLC декодирует все распространённые форматы, включая FLAC, APE, OGG, Opus, WMA и DSD.
@@ -38,7 +38,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     let music: MusicLibrary
     let radio: RadioStore
     private var vlc: VLCMediaPlayer
-    private var order: [Track] = []
+    /// Порядок, в котором песни прозвучат на самом деле.
+    @Published private(set) var order: [Track] = []
     private var poll: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
     private var started = false
@@ -80,7 +81,8 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     init(music: MusicLibrary, radio: RadioStore) {
         self.music = music
         self.radio = radio
-        let p = Stored.load("mediaPrefs", fallback: MediaPrefs())
+        var p = Stored.load("mediaPrefs", fallback: MediaPrefs())
+        if p.shuffle { p.shuffle = false; p.playOrder = .shuffle }
         prefs = p
         vlc = Self.makePlayer(p)
         super.init()
@@ -134,15 +136,35 @@ final class Deck: NSObject, ObservableObject, AudioSource {
 
     func play(_ t: Track, in list: [Track]) {
         queue = list
-        order = prefs.shuffle ? [t] + list.filter { $0.id != t.id }.shuffled() : list
+        order = arranged(t)
         start(.track(t))
     }
 
     func shufflePlay(_ list: [Track]) {
         guard let t = list.randomElement() else { return }
-        prefs.shuffle = true
+        if !prefs.playOrder.isRandom { prefs.playOrder = .shuffle }
         play(t, in: list)
     }
+
+    /// Кнопка «Слушать»: весь список в выбранном порядке. Случайный порядок она выключает, для него есть «Перемешать».
+    func playAll(_ list: [Track]) {
+        if prefs.playOrder.isRandom { prefs.playOrder = .straight }
+        guard let t = prefs.playOrder.arrange(list.map(fresh), first: nil).first else { return }
+        play(t, in: list)
+    }
+
+    /// Песня из очереди: порядок остаётся прежним.
+    func jump(to t: Track) { if order.contains(where: { $0.id == t.id }) { start(.track(t)) } }
+    func moveInOrder(_ from: IndexSet, _ to: Int) { order.move(fromOffsets: from, toOffset: to) }
+    func removeFromOrder(_ set: IndexSet) {
+        let gone = Set(set.map { order[$0].id }).subtracting([track?.id].compactMap { $0 })
+        order.removeAll { gone.contains($0.id) }
+        queue.removeAll { gone.contains($0.id) }
+    }
+
+    /// В списке могла остаться старая копия песни, а порядку нужны свежие прослушивания и избранное.
+    private func fresh(_ t: Track) -> Track { music.track(t.id) ?? t }
+    private func arranged(_ t: Track) -> [Track] { prefs.playOrder.arrange(queue.map(fresh), first: fresh(t)) }
 
     func playNext(_ t: Track) {
         guard let now = track else { play(t, in: [t]); return }
@@ -196,7 +218,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
                 media = VLCMedia(url: url)
                 media.addOption(":network-caching=3000")
                 // Викисклад ограничивает безымянные плееры, поэтому представляемся своим именем.
-                media.addOption(":http-user-agent=Tembr/2.9")
+                media.addOption(":http-user-agent=Tembr/2.10")
             } else {
                 let url = music.url(t)
                 guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }
@@ -216,7 +238,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         case .track(let chosen):
             let t = music.track(chosen.id) ?? chosen
             let link: URL? = !t.isOnline ? music.url(t) : WebMusic.needsWholeFile(t) ? WebMusic.cacheFile(t) : URL(string: t.web?.stream ?? "")
-            listening = link.map { Listening(url: $0, isWeb: !$0.isFileURL, options: $0.isFileURL ? [] : [":network-caching=3000", ":http-user-agent=Tembr/2.9"]) }
+            listening = link.map { Listening(url: $0, isWeb: !$0.isFileURL, options: $0.isFileURL ? [] : [":network-caching=3000", ":http-user-agent=Tembr/2.10"]) }
         }
         do {
             let session = AVAudioSession.sharedInstance()
@@ -310,9 +332,15 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         }
         guard let t = track, let i = order.firstIndex(where: { $0.id == t.id }) else { return }
         if !manual, prefs.repeatMode == .one { start(.track(t)); return }
+        if !manual, prefs.repeatMode == .single { finish(); return }
         let n = i + d
         if order.indices.contains(n) { start(.track(order[n])) }
-        else if prefs.repeatMode == .all || (manual && prefs.repeatMode == .one) { start(.track(order[(n + order.count) % order.count])) }
+        else if d > 0, prefs.repeatMode == .all, prefs.playOrder.isRandom, order.count > 2 {
+            // Новый круг перемешивается заново, но только что сыгравшая песня первой не идёт.
+            guard let first = queue.filter({ $0.id != t.id }).randomElement() else { return }
+            order = arranged(first)
+            start(.track(first))
+        } else if prefs.repeatMode == .all || (manual && prefs.repeatMode == .one) { start(.track(order[(n + order.count) % order.count])) }
         else if manual, d < 0 { seek(to: 0) }
         else { finish() }
     }
@@ -327,10 +355,9 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         updateNowPlaying()
     }
 
-    func setShuffle(_ on: Bool) {
-        prefs.shuffle = on
-        guard let t = track else { return }
-        order = on ? [t] + queue.filter { $0.id != t.id }.shuffled() : queue
+    func setOrder(_ o: PlayOrder) {
+        prefs.playOrder = o
+        if let t = track { order = arranged(t) }
     }
 
     func seek(to s: Double) {
@@ -480,7 +507,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         if let s = last.station { item = .station(s) }
         else if let id = last.track, let t = music.track(id) ?? last.web?.first(where: { $0.id == id }) {
             queue = last.queue.compactMap { q in music.track(q) ?? last.web?.first { $0.id == q } }
-            order = queue
+            order = arranged(t)
             item = .track(t)
             time = last.time
             duration = t.duration

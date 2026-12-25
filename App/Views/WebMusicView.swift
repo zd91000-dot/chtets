@@ -318,7 +318,7 @@ struct WebAlbumPage: View {
             .listRowSeparator(.hidden)
             if !songs.isEmpty {
                 HStack(spacing: 12) {
-                    Button { deck.setShuffle(false); deck.play(songs[0], in: songs) } label: { Label("Слушать", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                    Button { deck.playAll(songs) } label: { Label("Слушать", systemImage: "play.fill").frame(maxWidth: .infinity) }
                     Button { downloads.start(left, prefs: deck.prefs) } label: {
                         Label(left.isEmpty ? "Скачано" : "Скачать всё", systemImage: left.isEmpty ? "checkmark" : "arrow.down").frame(maxWidth: .infinity)
                     }

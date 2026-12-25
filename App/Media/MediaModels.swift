@@ -70,7 +70,7 @@ struct Station: Codable, Identifiable, Equatable, Hashable {
     }
 }
 
-enum RepeatMode: String, Codable, CaseIterable { case off, all, one }
+enum RepeatMode: String, Codable, CaseIterable { case off, all, one, single }
 
 struct EqualizerPreset: Identifiable {
     let name: String
@@ -97,7 +97,9 @@ struct MediaPrefs: Codable, Equatable {
     var preamp = 0.0
     var normalize = "none"
     var speed = 1.0
+    /// Настройка версий до 2.10, при запуске переносится в playOrder.
     var shuffle = false
+    var playOrder = PlayOrder.straight
     var repeatMode = RepeatMode.off
     var fadeOnSleep = true
     var pauseOnUnplug = true

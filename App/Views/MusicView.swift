@@ -99,6 +99,7 @@ struct TrackEditor: View {
 struct TrackList: View {
     let tracks: [Track]
     var playlist: UUID?
+    @State private var modes = false
     @EnvironmentObject private var deck: Deck
     @EnvironmentObject private var music: MusicLibrary
 
@@ -106,8 +107,9 @@ struct TrackList: View {
         List {
             if !tracks.isEmpty {
                 HStack(spacing: 12) {
-                    Button { deck.setShuffle(false); deck.play(tracks[0], in: tracks) } label: { Label("Слушать", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                    Button { deck.shufflePlay(tracks) } label: { Label("Перемешать", systemImage: "shuffle").frame(maxWidth: .infinity) }
+                    Button { deck.playAll(tracks) } label: { Label("Слушать", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                    Button { deck.shufflePlay(tracks) } label: { Label("Перемешать", systemImage: "shuffle").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }
+                    Button { modes = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Порядок и повтор")
                 }
                 .buttonStyle(.bordered).controlSize(.large).listRowSeparator(.hidden)
             }
@@ -122,6 +124,7 @@ struct TrackList: View {
             if tracks.isEmpty, playlist == nil { Text("Здесь пока нет песен.").foregroundStyle(.secondary).listRowSeparator(.hidden) }
         }
         .listStyle(.plain)
+        .sheet(isPresented: $modes) { NavigationStack { PlayModes().sheetTitle("Режим") }.presentationDetents([.medium, .large]) }
     }
 }
 

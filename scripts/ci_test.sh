@@ -39,6 +39,12 @@ cp Tests/Video/long.mp4 /tmp/Проба.mp4
 xcrun simctl launch "$ID" app.chtets.reader -videoPlay /tmp/Проба.mp4; sleep 9
 xcrun simctl io "$ID" screenshot out/videoPlay.png
 xcrun simctl terminate "$ID" app.chtets.reader
+cp Tests/Audio/long.mp3 /tmp/Песня.mp3
+for s in playDeck playModes; do
+  xcrun simctl launch "$ID" app.chtets.reader -playSong /tmp/Песня.mp3 -$s; sleep 9
+  xcrun simctl io "$ID" screenshot out/$s.png
+  xcrun simctl terminate "$ID" app.chtets.reader
+done
 xcrun simctl launch "$ID" app.chtets.reader -visual -visualMenu -scene 20; sleep 14
 xcrun simctl io "$ID" screenshot out/visual.png
 xcrun simctl terminate "$ID" app.chtets.reader
