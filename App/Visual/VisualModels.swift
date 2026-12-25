@@ -10,7 +10,7 @@ struct VisualScene: Identifiable, Equatable {
         "Полёт к звёздам", "Закат на море", "Боке", "Жидкие краски", "Туннель", "Салют", "Калейдоскоп", "Дождь за окном", "Туманность", "Пластинка",
         "Живая обложка", "Стрелочные индикаторы", "Сфера"].enumerated().map { VisualScene(id: $0.offset, name: $0.element) }
     static let nature: [VisualScene] = [("Пальмы и пляжи", "beach"), ("Снежные горы", "snow"), ("Лыжи", "ski"), ("Горные дороги", "roads"), ("Восходы и закаты", "sunset"),
-        ("Леса и водопады", "forest"), ("Моря и озёра", "sea"), ("Голуби", "doves"), ("Животные", "animals"), ("Вся природа", "all"), ("Мои фото", "own"), ("Моё видео", "video")]
+        ("Леса и водопады", "forest"), ("Моря и озёра", "sea"), ("Голуби", "doves"), ("Животные", "animals"), ("Небо севера", "aurora"), ("Вся природа", "all"), ("Мои фото", "own"), ("Моё видео", "video")]
         .enumerated().map { VisualScene(id: 20 + $0.offset, name: $0.element.0, theme: $0.element.1) }
     static let all: [VisualScene] = drawn + nature
     var isPhoto: Bool { !theme.isEmpty && theme != "video" }

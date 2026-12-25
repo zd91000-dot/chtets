@@ -301,7 +301,7 @@ vec2 flip(vec2 q) { return vec2(q.x, 1.0 - q.y); }
 vec2 shot(vec2 uv, vec4 ph ARG) {
     float V = U.res.x / U.res.y; float A = ph.x; float m = U.p4.x;
     float z = 1.03 + m * (0.09 + 0.07 * sin(ph.y * 0.045)) + U.bass * 0.012 * m; vec2 vis = A > V ? vec2(V / A, 1.0) : vec2(1.0, A / V); vis /= z;
-    vec2 room = (1.0 - vis) * 0.5; vec2 c = vec2(ph.z, 0.5) + m * vec2(sin(ph.y * 0.05) * min(room.x, 0.16), cos(ph.y * 0.037) * room.y * 0.8);
+    vec2 room = (1.0 - vis) * 0.5; vec2 c = vec2(ph.z, 0.5) + m * vec2(sin((ph.y - 17.0) * 0.06) * min(room.x, 0.07), cos(ph.y * 0.037) * room.y * 0.8);
     c = clamp(c, 0.5 - room, 0.5 + room); vec2 q = c + (uv - 0.5) * vis;
     if (q.y < ph.w) {
         float d = (ph.w - q.y) / max(ph.w, 0.05); float k = smoothstep(0.0, 0.25, d) * (0.4 + 0.6 * d) * m; float f = 90.0 / (0.25 + d);
@@ -315,8 +315,8 @@ float bird(vec2 p, float t) {
 }
 vec3 effects(vec3 c, vec2 uv, vec2 p ARG) {
     int e = int(U.p3.y + 0.5); float t = U.time;
-    if (e == 1) for (int l = 0; l < 6; l++) {
-        float k = float(l); float s = 5.0 + k * 3.6; vec2 g = p * s + vec2(sin(t * 0.35 + k) * 0.7 + t * 0.12 * (k - 2.0) * 0.3, t * (0.75 + 0.12 * k)); vec2 id = floor(g); vec2 h = hash22(id + k * 19.0); if (h.x > 0.62) continue;
+    if (e == 1) for (int l = 0; l < 5; l++) {
+        float k = float(l); float s = 4.5 + k * 2.8; vec2 g = p * s + vec2(sin(t * 0.35 + k) * 0.7 + t * 0.12 * (k - 2.0) * 0.3, t * (0.75 + 0.12 * k)); vec2 id = floor(g); vec2 h = hash22(id + k * 19.0); if (h.x > 0.5) continue;
         vec2 o = (h - 0.5) * 0.55 + 0.12 * vec2(sin(t * 0.9 + h.y * 30.0), 0.0); float r = 0.05 + 0.09 * h.y; c += vec3(0.95, 0.97, 1.0) * smoothstep(r, r * 0.15, length(fract(g) - 0.5 - o)) * (0.75 - k * 0.08);
     }
     else if (e == 2) for (int l = 0; l < 4; l++) {
@@ -329,15 +329,15 @@ vec3 effects(vec3 c, vec2 uv, vec2 p ARG) {
     }
     else if (e == 4) {
         vec2 o = vec2(-0.35, 0.62) * vec2(max(U.res.x / U.res.y, 0.6), 1.0) * 1.1; vec2 v = p - o; float a = atan(v.x, -v.y); float r = length(v);
-        float ray = noise(vec2(a * 9.0 + t * 0.06, t * 0.05)) * noise(vec2(a * 21.0 - t * 0.09, 3.0)); c += vec3(1.0, 0.86, 0.6) * smoothstep(0.12, 0.7, ray) * exp(-r * 1.1) * (0.75 + U.bass * 0.6) + vec3(1.0, 0.9, 0.7) * 0.05 / (r + 0.16);
+        float ray = 0.6 * noise(vec2(a * 5.0 + t * 0.05, t * 0.04)) + 0.4 * noise(vec2(a * 12.0 - t * 0.07, 3.0 + t * 0.03)); vec3 l = vec3(1.0, 0.86, 0.62) * smoothstep(0.35, 0.95, ray) * smoothstep(0.05, 0.55, r) * exp(-r * 0.9) * (0.42 + U.bass * 0.35) + vec3(1.0, 0.9, 0.7) * 0.022 / (r + 0.14); c += l * (1.0 - c * 0.75);
     }
     else if (e == 5) for (int i = 0; i < 22; i++) {
         float k = float(i); vec2 b = vec2(sin(t * (0.10 + 0.08 * hash1(k)) + k * 2.1) * 0.6, sin(t * (0.13 + 0.07 * hash1(k + 9.0)) + k * 3.7) * 0.55 - 0.12) * vec2(max(U.res.x / U.res.y, 0.5) * 0.9, 0.95); float on = pow(0.5 + 0.5 * sin(t * (0.8 + hash1(k + 3.0)) + k * 5.0), 3.0); float d = length(p - b);
         c += vec3(0.85, 1.0, 0.35) * on * (0.0009 / (d * d + 0.0009)) * smoothstep(0.2, 0.0, d) * (0.7 + U.level);
     }
     else if (e == 6) for (int i = 0; i < 9; i++) {
-        float k = float(i); float asp = max(U.res.x / U.res.y, 0.5); float sp_ = 0.030 + 0.012 * hash1(floor(k / 3.0)); float x = mod(t * sp_ + hash1(k + 2.0) * 0.35 + floor(k / 3.0) * 0.37, 1.35) - 0.17; float size = 0.020 + 0.016 * hash1(k + 6.0);
-        vec2 b = vec2((x - 0.5) * asp, 0.20 + 0.16 * hash1(k + 4.0) + 0.03 * sin(t * 0.3 + k)) ; vec2 q = turn((p - b) / size, 0.12 * sin(t * 0.5 + k)); if (abs(q.x) > 1.1 || abs(q.y) > 1.2) continue;
+        float k = float(i); float asp = max(U.res.x / U.res.y, 0.5); float sp_ = 0.030 + 0.012 * hash1(floor(k / 3.0)); float x = mod(t * sp_ + hash1(k + 2.0) * 0.35 + floor(k / 3.0) * 0.37, 1.35) - 0.17; float size = 0.040 + 0.030 * hash1(k + 6.0);
+        vec2 b = vec2((x - 0.5) * asp, 0.16 + 0.34 * hash1(k + 4.0) + 0.03 * sin(t * 0.3 + k)) ; vec2 q = turn((p - b) / size, 0.12 * sin(t * 0.5 + k)); if (abs(q.x) > 1.1 || abs(q.y) > 1.2) continue;
         c = mix(c, mix(vec3(0.96), vec3(0.70, 0.74, 0.82), smoothstep(0.2, -0.3, q.y)), bird(q, t * (7.0 + 2.0 * hash1(k)) + k * 2.0) * 0.92);
     }
     else if (e == 7) for (int l = 0; l < 3; l++) {

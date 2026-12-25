@@ -82,7 +82,10 @@ struct VisualScreen: View {
         .onChange(of: deck.nowKey) { _ in if visual.prefs.change == -1, !settings { visual.advance() } }
         .onAppear {
             if visual.prefs.keepAwake { UIApplication.shared.isIdleTimerDisabled = true }
-            if ProcessInfo.processInfo.arguments.contains("-visualSettings") { settings = true }
+            // Аргументы нужны для снимков экрана при автоматической сборке.
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-scene"), args.indices.contains(i + 1), let n = Int(args[i + 1]) { visual.prefs.scene = n }
+            if args.contains("-visualSettings") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { settings = true } }
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .sheet(isPresented: $settings) {

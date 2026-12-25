@@ -39,9 +39,9 @@ cp Tests/Video/long.mp4 /tmp/Проба.mp4
 xcrun simctl launch "$ID" app.chtets.reader -videoPlay /tmp/Проба.mp4; sleep 9
 xcrun simctl io "$ID" screenshot out/videoPlay.png
 xcrun simctl terminate "$ID" app.chtets.reader
-xcrun simctl launch "$ID" app.chtets.reader -visual -visualMenu; sleep 14
+xcrun simctl launch "$ID" app.chtets.reader -visual -visualMenu -scene 20; sleep 14
 xcrun simctl io "$ID" screenshot out/visual.png
 xcrun simctl terminate "$ID" app.chtets.reader
-xcrun simctl launch "$ID" app.chtets.reader -visual -visualSettings; sleep 12
+xcrun simctl launch "$ID" app.chtets.reader -visual -visualSettings -scene 22; sleep 12
 xcrun simctl io "$ID" screenshot out/visualSettings.png
 exit $STATUS
