@@ -4,9 +4,16 @@ import UIKit
 struct VisualScene: Identifiable, Equatable {
     let id: Int
     let name: String
-    static let all: [VisualScene] = ["Столбики", "Неоновое кольцо", "Шёлковые волны", "Осциллограф", "Огни студии", "Северное сияние", "Лавовая лампа",
+    /// Тема фотографий, для рисованных заставок пусто.
+    var theme = ""
+    static let drawn: [VisualScene] = ["Столбики", "Неоновое кольцо", "Шёлковые волны", "Осциллограф", "Огни студии", "Северное сияние", "Лавовая лампа",
         "Полёт к звёздам", "Закат на море", "Боке", "Жидкие краски", "Туннель", "Салют", "Калейдоскоп", "Дождь за окном", "Туманность", "Пластинка",
         "Живая обложка", "Стрелочные индикаторы", "Сфера"].enumerated().map { VisualScene(id: $0.offset, name: $0.element) }
+    static let nature: [VisualScene] = [("Пальмы и пляжи", "beach"), ("Снежные горы", "snow"), ("Лыжи", "ski"), ("Горные дороги", "roads"), ("Восходы и закаты", "sunset"),
+        ("Леса и водопады", "forest"), ("Моря и озёра", "sea"), ("Голуби", "doves"), ("Животные", "animals"), ("Вся природа", "all"), ("Мои фото", "own"), ("Моё видео", "video")]
+        .enumerated().map { VisualScene(id: 20 + $0.offset, name: $0.element.0, theme: $0.element.1) }
+    static let all: [VisualScene] = drawn + nature
+    var isPhoto: Bool { !theme.isEmpty && theme != "video" }
     static func named(_ id: Int) -> VisualScene { all.indices.contains(id) ? all[id] : all[0] }
 }
 
@@ -48,6 +55,13 @@ struct VisualPrefs: Codable, Equatable {
     var back: UInt32 = 0x101830
     var backPower = 0.0
     var textColor: UInt32 = 0xFFFFFF
+    /// Фотографии: сколько секунд держать, эффект (-1 подходящий к снимку, 0 нет), рисунок звука поверх, окраска палитрой, движение камеры, затемнение.
+    var photoEvery = 20
+    var photoEffect = -1
+    var photoOverlay = 1
+    var photoTint = 0.0
+    var photoMotion = 1.0
+    var photoDim = 0.25
     var power = 1.0
     var speed = 1.0
     var light = 1.0
@@ -75,11 +89,16 @@ final class VisualStore: ObservableObject {
 
     func step(_ d: Int) {
         let n = VisualScene.all.count
-        prefs.scene = ((prefs.scene + d) % n + n) % n
+        var s = prefs.scene
+        for _ in 0..<n {
+            s = ((s + d) % n + n) % n
+            if NatureStore.shared.isReady(VisualScene.named(s)) { break }
+        }
+        prefs.scene = s
     }
     /// Автоматическая смена заставки.
     func advance() {
-        if prefs.shuffle { prefs.scene = VisualScene.all.map(\.id).filter { $0 != prefs.scene }.randomElement() ?? 0 } else { step(1) }
+        if prefs.shuffle { prefs.scene = VisualScene.all.filter { $0.id != prefs.scene && NatureStore.shared.isReady($0) }.map(\.id).randomElement() ?? 0 } else { step(1) }
     }
     func reset() {
         let old = prefs

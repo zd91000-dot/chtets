@@ -295,14 +295,81 @@ vec3 sSphere(vec2 uv, vec2 p ARG) {
     return c;
 }
 
+vec2 flip(vec2 q) { return vec2(q.x, 1.0 - q.y); }
+// 20. Фотографии природы: камера медленно плывёт, вода колышется, снимки сменяются наплывом.
+// U.p1, U.p2: пропорции снимка, время показа, центр интереса, высота воды. U.p3: наплыв, эффект, рисунок поверх, окраска. U.p4: движение, затемнение.
+vec2 shot(vec2 uv, vec4 ph ARG) {
+    float V = U.res.x / U.res.y; float A = ph.x; float m = U.p4.x;
+    float z = 1.03 + m * (0.09 + 0.07 * sin(ph.y * 0.045)) + U.bass * 0.012 * m; vec2 vis = A > V ? vec2(V / A, 1.0) : vec2(1.0, A / V); vis /= z;
+    vec2 room = (1.0 - vis) * 0.5; vec2 c = vec2(ph.z, 0.5) + m * vec2(sin(ph.y * 0.05) * min(room.x, 0.16), cos(ph.y * 0.037) * room.y * 0.8);
+    c = clamp(c, 0.5 - room, 0.5 + room); vec2 q = c + (uv - 0.5) * vis;
+    if (q.y < ph.w) {
+        float d = (ph.w - q.y) / max(ph.w, 0.05); float k = smoothstep(0.0, 0.25, d) * (0.4 + 0.6 * d) * m; float f = 90.0 / (0.25 + d);
+        q.x += k * 0.0022 * sin(q.y * f + U.time * 1.9 + 3.0 * noise(q * 14.0)); q.y += k * 0.0016 * sin(q.x * 38.0 + q.y * f * 0.7 - U.time * 1.4);
+    }
+    return clamp(q, 0.001, 0.999);
+}
+float bird(vec2 p, float t) {
+    float fl = sin(t); float x = abs(p.x); float y = p.y - x * (0.55 * fl + 0.12) + x * x * (0.5 + 0.35 * fl) * 1.4;
+    float wing = smoothstep(0.075 * (1.0 - x) + 0.012, 0.0, abs(y)) * step(x, 1.0); float body = smoothstep(0.02, 0.0, dot(p * vec2(1.0, 0.45), p * vec2(1.0, 0.45)) - 0.004); return max(wing, body);
+}
+vec3 effects(vec3 c, vec2 uv, vec2 p ARG) {
+    int e = int(U.p3.y + 0.5); float t = U.time;
+    if (e == 1) for (int l = 0; l < 6; l++) {
+        float k = float(l); float s = 5.0 + k * 3.6; vec2 g = p * s + vec2(sin(t * 0.35 + k) * 0.7 + t * 0.12 * (k - 2.0) * 0.3, t * (0.75 + 0.12 * k)); vec2 id = floor(g); vec2 h = hash22(id + k * 19.0); if (h.x > 0.62) continue;
+        vec2 o = (h - 0.5) * 0.55 + 0.12 * vec2(sin(t * 0.9 + h.y * 30.0), 0.0); float r = 0.05 + 0.09 * h.y; c += vec3(0.95, 0.97, 1.0) * smoothstep(r, r * 0.15, length(fract(g) - 0.5 - o)) * (0.75 - k * 0.08);
+    }
+    else if (e == 2) for (int l = 0; l < 4; l++) {
+        float k = float(l); vec2 g = vec2(p.x + p.y * 0.08, p.y) * vec2(26.0 + k * 15.0, 1.7 + k * 0.5); float col = floor(g.x); g.y += t * (3.2 + 1.2 * hash1(col + k * 7.0)) + hash1(col * 1.7 + k) * 9.0; float h = hash2(vec2(col, floor(g.y)) + k * 3.0);
+        if (h < 0.5) { float f = fract(g.y); c += vec3(0.75, 0.85, 1.0) * smoothstep(0.16, 0.0, abs(fract(g.x) - 0.5)) * smoothstep(0.0, 0.1, f) * smoothstep(0.55, 0.1, f) * 0.26; }
+    }
+    else if (e == 3) for (int l = 0; l < 3; l++) {
+        float k = float(l); vec2 g = p * (3.0 + k * 2.2) + vec2(t * 0.05 * (k + 1.0), -t * 0.04 * (k + 1.0)) + 0.3 * sin(p.yx * 3.0 + t * 0.2); vec2 id = floor(g); vec2 h = hash22(id + k * 27.0); if (h.x > 0.55) continue;
+        float b = 0.5 + 0.5 * sin(t * (0.6 + h.y) + h.x * 40.0); float r = 0.02 + 0.05 * h.y; c += vec3(1.0, 0.9, 0.68) * smoothstep(r * 2.2, 0.0, length(fract(g) - 0.5 - (h - 0.5) * 0.5)) * b * (0.45 + U.level * 0.8);
+    }
+    else if (e == 4) {
+        vec2 o = vec2(-0.35, 0.62) * vec2(max(U.res.x / U.res.y, 0.6), 1.0) * 1.1; vec2 v = p - o; float a = atan(v.x, -v.y); float r = length(v);
+        float ray = noise(vec2(a * 9.0 + t * 0.06, t * 0.05)) * noise(vec2(a * 21.0 - t * 0.09, 3.0)); c += vec3(1.0, 0.86, 0.6) * smoothstep(0.12, 0.7, ray) * exp(-r * 1.1) * (0.75 + U.bass * 0.6) + vec3(1.0, 0.9, 0.7) * 0.05 / (r + 0.16);
+    }
+    else if (e == 5) for (int i = 0; i < 22; i++) {
+        float k = float(i); vec2 b = vec2(sin(t * (0.10 + 0.08 * hash1(k)) + k * 2.1) * 0.6, sin(t * (0.13 + 0.07 * hash1(k + 9.0)) + k * 3.7) * 0.55 - 0.12) * vec2(max(U.res.x / U.res.y, 0.5) * 0.9, 0.95); float on = pow(0.5 + 0.5 * sin(t * (0.8 + hash1(k + 3.0)) + k * 5.0), 3.0); float d = length(p - b);
+        c += vec3(0.85, 1.0, 0.35) * on * (0.0009 / (d * d + 0.0009)) * smoothstep(0.2, 0.0, d) * (0.7 + U.level);
+    }
+    else if (e == 6) for (int i = 0; i < 9; i++) {
+        float k = float(i); float asp = max(U.res.x / U.res.y, 0.5); float sp_ = 0.030 + 0.012 * hash1(floor(k / 3.0)); float x = mod(t * sp_ + hash1(k + 2.0) * 0.35 + floor(k / 3.0) * 0.37, 1.35) - 0.17; float size = 0.020 + 0.016 * hash1(k + 6.0);
+        vec2 b = vec2((x - 0.5) * asp, 0.20 + 0.16 * hash1(k + 4.0) + 0.03 * sin(t * 0.3 + k)) ; vec2 q = turn((p - b) / size, 0.12 * sin(t * 0.5 + k)); if (abs(q.x) > 1.1 || abs(q.y) > 1.2) continue;
+        c = mix(c, mix(vec3(0.96), vec3(0.70, 0.74, 0.82), smoothstep(0.2, -0.3, q.y)), bird(q, t * (7.0 + 2.0 * hash1(k)) + k * 2.0) * 0.92);
+    }
+    else if (e == 7) for (int l = 0; l < 3; l++) {
+        float k = float(l); vec2 g = p * (3.4 + k * 1.9) + vec2(t * 0.16 + 0.35 * sin(t * 0.7 + k * 2.0), t * (0.32 + 0.07 * k)); vec2 id = floor(g); vec2 h = hash22(id + k * 41.0); if (h.x > 0.34) continue;
+        vec2 f = turn(fract(g) - 0.5 - (h - 0.5) * 0.4, t * (0.7 + h.y) + h.y * 20.0); f.y *= 1.6 + 1.2 * sin(t * 1.7 + h.y * 9.0); float d = length(vec2(f.x, abs(f.y) + 0.10)) - 0.135; vec3 lf = mix(vec3(0.90, 0.36, 0.08), vec3(0.98, 0.76, 0.18), h.y); c = mix(c, lf * (0.75 + 0.5 * f.x), smoothstep(0.012, 0.0, d) * 0.92);
+    }
+    else if (e == 8) { float n = fbm(vec2(p.x * 1.4 + t * 0.045, p.y * 3.2 - t * 0.01)); c = mix(c, vec3(0.88, 0.91, 0.95), smoothstep(0.30, 0.85, n) * smoothstep(0.35, -0.55, p.y) * 0.75); }
+    return c;
+}
+vec3 overlay(vec3 c, vec2 uv, vec2 p ARG) {
+    int o = int(U.p3.z + 0.5); if (o == 0) return c;
+    vec3 col = pal(uv.x * 0.7 + U.time * 0.02 PASS);
+    if (o == 1) { float n = floor(U.bars); float id = floor(uv.x * n); float f = fract(uv.x * n); float h = band((id + 0.5) / n PASS) * 0.17 + 0.003; float w = smoothstep(0.10, 0.18, f) * smoothstep(0.90, 0.82, f); return mix(c, col * 0.75 + 0.25, w * smoothstep(h + 0.002, h - 0.002, uv.y) * 0.85) + col * 0.10 * exp(-uv.y * 9.0) * U.bass; }
+    if (o == 2) { float y = wav(uv.x PASS) * 0.11 * sin(uv.x * 3.14159); float d = abs(p.y + 0.24 * U.res.y / min(U.res.x, U.res.y) - y); return c + col * (0.0030 / (d + 0.0022)) * smoothstep(0.2, 0.0, d); }
+    float a = atan(p.x, -p.y) / 6.28318 + 0.5; float r = length(p); float n = 90.0; float k = band(abs((floor(a * n) + 0.5) / n * 2.0 - 1.0) * 0.92 PASS); float f = fract(a * n); float R = 0.27 + U.bass * 0.02;
+    float on = smoothstep(R, R + 0.004, r) * smoothstep(R + 0.010 + k * 0.15, R + 0.006 + k * 0.15, r) * smoothstep(0.14, 0.28, f) * smoothstep(0.86, 0.72, f); return mix(c, pal(a PASS) * 0.8 + 0.2, on * 0.92) + pal(a PASS) * 0.004 / (abs(r - R) + 0.012);
+}
+vec3 sPhoto(vec2 uv, vec2 p ARG) {
+    vec3 c = COVER(flip(shot(uv, U.p1 PASS))); if (U.p3.x > 0.001) c = mix(c, NEXT(flip(shot(uv, U.p2 PASS))), smoothstep(0.0, 1.0, U.p3.x));
+    float g = dot(c, vec3(0.3, 0.6, 0.1)); vec3 tint = mix(pal(0.1 PASS), pal(0.45 PASS), g) * (0.25 + g * 1.1); c = mix(c, tint, U.p3.w);
+    c = effects(c, uv, p PASS); vec2 v = uv - 0.5; c *= 1.0 - U.p4.y * (0.35 + 1.3 * dot(v, v)); return overlay(c, uv, p PASS);
+}
+
 vec3 scene(vec2 frag ARG) {
     vec2 uv = frag / U.res; vec2 p = (frag - 0.5 * U.res) / min(U.res.x, U.res.y); int s = int(U.style + 0.5); vec3 c;
     if (s == 0) c = sBars(uv, p PASS); else if (s == 1) c = sRing(uv, p PASS); else if (s == 2) c = sSilk(uv, p PASS); else if (s == 3) c = sScope(uv, p PASS);
     else if (s == 4) c = sLed(uv, p PASS); else if (s == 5) c = sAurora(uv, p PASS); else if (s == 6) c = sLava(uv, p PASS); else if (s == 7) c = sStars(uv, p PASS);
     else if (s == 8) c = sOcean(uv, p PASS); else if (s == 9) c = sBokeh(uv, p PASS); else if (s == 10) c = sPaint(uv, p PASS); else if (s == 11) c = sTunnel(uv, p PASS);
     else if (s == 12) c = sFire(uv, p PASS); else if (s == 13) c = sKaleido(uv, p PASS); else if (s == 14) c = sRain(uv, p PASS); else if (s == 15) c = sNebula(uv, p PASS);
+    else if (s == 20) c = sPhoto(uv, p PASS); else if (s == 21) c = overlay(effects(vec3(0.0), uv, p PASS), uv, p PASS);
     else if (s == 16) c = sVinyl(uv, p PASS); else if (s == 17) c = sCover(uv, p PASS); else if (s == 18) c = sVU(uv, p PASS); else c = sSphere(uv, p PASS);
-    float lum = max(c.r, max(c.g, c.b)); c += U.c4.rgb * U.c4.a * max(1.0 - lum, 0.0) * (0.75 + 0.5 * uv.y);
+    float lum = max(c.r, max(c.g, c.b)); if (s < 20) c += U.c4.rgb * U.c4.a * max(1.0 - lum, 0.0) * (0.75 + 0.5 * uv.y);
     c = max(c, 0.0) * U.light; c = c / (1.0 + max(max(c.r, max(c.g, c.b)) - 0.8, 0.0));
     float g = hash2(frag + fract(U.time) * 61.0) - 0.5; return c + g / 255.0;
 }

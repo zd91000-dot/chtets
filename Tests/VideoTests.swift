@@ -38,12 +38,18 @@ final class VideoTests: XCTestCase {
         for f in all {
             do {
                 let v = try await lib.importOne(f)
-                if v.width != 176 || v.height != 144 { bad.append("\(f.lastPathComponent): кадр \(v.width)×\(v.height)") }
+                // MPG, VOB и TS раскрывают кадр на ходу: их размер проверяем после просмотра.
+                let late: Bool = ["mpg", "vob", "ts", "m2ts"].contains(f.pathExtension)
+                if !late, v.width != 176 || v.height != 144 { bad.append("\(f.lastPathComponent): кадр \(v.width)×\(v.height)") }
                 if lib.cover(v.id) == nil { bare.append(f.lastPathComponent) }
                 var top = 0.0
                 cinema.play(v, in: [v])
                 try await wait(15) { top = max(top, cinema.time); return top > 1 || cinema.errorText != nil }
                 if top <= 1 { bad.append("\(f.lastPathComponent): \(cinema.errorText ?? "не играет") \(cinema.trace.suffix(6))") }
+                if late {
+                    try await wait(3) { lib.video(v.id)?.width == 176 }
+                    if lib.video(v.id)?.width != 176 || lib.video(v.id)?.height != 144 { bad.append("\(f.lastPathComponent): кадр после просмотра \(lib.video(v.id)?.width ?? -1)") }
+                }
                 cinema.errorText = nil
             } catch { bad.append("\(f.lastPathComponent): \(error.localizedDescription)") }
         }

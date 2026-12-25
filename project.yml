@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "2.4"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "2.5"
+    CURRENT_PROJECT_VERSION: "7"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   BookVoice:
@@ -16,8 +16,11 @@ targets:
     platform: iOS
     sources:
       - path: App
-        excludes: [Backdrops]
+        excludes: [Backdrops, Nature]
       - path: App/Backdrops
+        type: folder
+        buildPhase: resources
+      - path: App/Nature
         type: folder
         buildPhase: resources
       - path: Stress

@@ -12,13 +12,14 @@ enum VisualShader {
     #define vec2 float2
     #define vec3 float3
     #define vec4 float4
-    struct Uni { float2 res; float time, style, bass, level, beat, left, right, bars, light, pad; float4 c1, c2, c3, c4; float sp[64]; float pk[64]; float wv[128]; };
-    constexpr sampler smp(filter::linear, address::clamp_to_edge);
-    #define ARG , constant Uni& U, texture2d<float> cov
-    #define PASS , U, cov
+    struct Uni { float2 res; float time, style, bass, level, beat, left, right, bars, light, pad; float4 c1, c2, c3, c4; float4 p1, p2, p3, p4; float sp[64]; float pk[64]; float wv[128]; };
+    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    #define ARG , constant Uni& U, texture2d<float> cov, texture2d<float> nxt
+    #define PASS , U, cov, nxt
     #define SP(i) U.sp[i]
     #define PK(i) U.pk[i]
     #define WV(i) U.wv[i]
+    #define NEXT(q) nxt.sample(smp, (q)).rgb
     #define COVER(q) cov.sample(smp, (q)).rgb
     static float mod(float x, float y) { return x - y * floor(x / y); }
     static float atan(float y, float x) { return atan2(y, x); }
@@ -30,8 +31,11 @@ enum VisualShader {
 
     struct V { float4 p [[position]]; };
     vertex V vmain(uint i [[vertex_id]]) { V o; o.p = float4(float(i % 2) * 4.0 - 1.0, float(i / 2) * 4.0 - 1.0, 0.0, 1.0); return o; }
-    fragment float4 fmain(V in [[stage_in]], constant Uni& U [[buffer(0)]], texture2d<float> cov [[texture(0)]]) {
-        return float4(scene(float2(in.p.x, U.res.y - in.p.y), U, cov), 1.0);
+    fragment float4 fmain(V in [[stage_in]], constant Uni& U [[buffer(0)]], texture2d<float> cov [[texture(0)]], texture2d<float> nxt [[texture(1)]]) {
+        float3 c = scene(float2(in.p.x, U.res.y - in.p.y), U, cov, nxt);
+        // Поверх видео рисунок прозрачный: видно только то, что светится.
+        if (int(U.style + 0.5) == 21) { return float4(min(c, 1.0), clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0)); }
+        return float4(c, 1.0);
     }
     """
 
@@ -48,7 +52,7 @@ enum VisualShader {
         return state
     }
 
-    static func uniforms(_ look: VisualRenderer.Look, _ s: SoundPicture, size: CGSize, time: Double) -> [Float] {
+    static func uniforms(_ look: VisualRenderer.Look, _ s: SoundPicture, size: CGSize, time: Double, photo: [Float] = [Float](repeating: 0, count: 16)) -> [Float] {
         var u: [Float] = [Float(size.width), Float(size.height), Float(time), Float(look.scene), s.bass, s.level, s.beat, s.left, s.right,
                           Float(look.bars), Float(look.light), 0]
         for i in 0..<3 {
@@ -56,6 +60,7 @@ enum VisualShader {
             u += [c.x, c.y, c.z, 1]
         }
         u += [look.back.x, look.back.y, look.back.z, Float(look.backPower)]
+        u += photo
         return u + s.bands + s.peaks + s.wave
     }
 }
@@ -63,13 +68,15 @@ enum VisualShader {
 /// Рисует заставку на видеокарте. Чёткость сама снижается, если телефон не успевает.
 final class VisualRenderer: NSObject, MTKViewDelegate {
     struct Look { var scene = 0; var speed = 1.0; var light = 1.0; var bars = 32; var colors: [SIMD3<Float>] = []
-                  var back = SIMD3<Float>(0, 0, 0); var backPower = 0.0; var hue = 0.0; var flow = 0.0; var saturation = 1.0 }
+                  var back = SIMD3<Float>(0, 0, 0); var backPower = 0.0; var hue = 0.0; var flow = 0.0; var saturation = 1.0
+                  var every = 20.0; var effect = -1; var overlay = 0; var tint = 0.0; var motion = 1.0; var dim = 0.0 }
 
     var look = Look()
     private let sound: () -> SoundPicture
     private let queue: MTLCommandQueue?
     private var state: MTLRenderPipelineState?
     private var cover: MTLTexture?
+    private(set) var slides: NatureSlides?
     private var time = Double.random(in: 5...60)
     private var last = 0.0
     private var scale: CGFloat = 0
@@ -84,6 +91,7 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         queue = VisualShader.device?.makeCommandQueue()
         super.init()
         guard let device = VisualShader.device else { return }
+        slides = NatureSlides(device)
         // Сборка шейдеров занимает доли секунды, экран её ждать не должен.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let made = try? VisualShader.pipeline(device)
@@ -126,10 +134,30 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         var shown = look
         flowed += min(max(now - before, 0), 0.1) * look.flow * 40
         shown.colors = look.colors.map { VisualStore.adjust($0, hue: look.hue + flowed, saturation: look.saturation) }
-        let u = VisualShader.uniforms(shown, sound(), size: view.drawableSize, time: time)
+        let scene = VisualScene.named(look.scene)
+        var first = cover, second = cover
+        var photo: [Float] = [Float](repeating: 0, count: 16)
+        photo[9] = Float(max(look.effect, 0)); photo[10] = Float(look.overlay); photo[11] = Float(look.tint); photo[12] = Float(look.motion); photo[13] = Float(look.dim)
+        if scene.theme == "video" { shown.scene = 21 }
+        if scene.isPhoto, let slides {
+            shown.scene = 20
+            let blend = slides.update(now, every: look.every)
+            func put(_ s: NatureSlides.Slide, _ at: Int) {
+                photo[at] = Float(s.texture.width) / Float(max(s.texture.height, 1))
+                photo[at + 1] = Float(now - s.started) * Float(look.speed) + 7
+                photo[at + 2] = Float(s.photo.focus)
+                photo[at + 3] = Float(s.photo.water)
+            }
+            if let c = slides.current { first = c.texture; second = c.texture; put(c, 0); put(c, 4) } else { photo[0] = 1; photo[4] = 1; photo[2] = 0.5; photo[6] = 0.5 }
+            if let n = slides.next { second = n.texture; put(n, 4) }
+            photo[8] = blend
+            if look.effect < 0 { photo[9] = Float((blend > 0.5 ? slides.next : slides.current)?.photo.effect ?? 0) }
+        }
+        let u = VisualShader.uniforms(shown, sound(), size: view.drawableSize, time: time, photo: photo)
         e.setRenderPipelineState(state)
         e.setFragmentBytes(u, length: u.count * 4, index: 0)
-        e.setFragmentTexture(cover, index: 0)
+        e.setFragmentTexture(first, index: 0)
+        e.setFragmentTexture(second, index: 1)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
         if let d = view.currentDrawable { buffer.present(d) }
@@ -193,7 +221,16 @@ struct VisualView: UIViewRepresentable {
         ear.power = prefs.power
         let recolored = box.renderer.look.colors != colors
         box.renderer.look = .init(scene: scene ?? prefs.scene, speed: prefs.speed, light: prefs.light, bars: prefs.bars, colors: colors,
-                                  back: VisualStore.rgb(prefs.back), backPower: prefs.backPower, hue: prefs.hue, flow: prefs.flow, saturation: prefs.saturation)
+                                  back: VisualStore.rgb(prefs.back), backPower: prefs.backPower, hue: prefs.hue, flow: prefs.flow, saturation: prefs.saturation,
+                                  every: Double(prefs.photoEvery), effect: prefs.photoEffect, overlay: prefs.photoOverlay, tint: prefs.photoTint, motion: prefs.photoMotion, dim: prefs.photoDim)
+        let shownScene = VisualScene.named(scene ?? prefs.scene)
+        v.isOpaque = shownScene.theme != "video"
+        v.backgroundColor = v.isOpaque ? .black : .clear
+        v.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: v.isOpaque ? 1 : 0)
+        if shownScene.isPhoto {
+            let store = NatureStore.shared
+            box.renderer.slides?.set(shownScene.theme + (shownScene.theme == "own" ? "\(store.own.map(\.lastPathComponent))" : ""), store.photos(shownScene))
+        }
         if box.cover !== cover || (cover == nil && recolored) { box.cover = cover; box.renderer.setCover(cover) }
     }
 

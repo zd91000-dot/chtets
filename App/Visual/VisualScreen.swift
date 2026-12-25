@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 /// Что сейчас звучит: название, автор и обложка для песни или станции.
 @MainActor
@@ -51,7 +52,7 @@ struct VisualScreen: View {
     var body: some View {
         GeometryReader { g in
             ZStack {
-                VisualView(ear: ear, prefs: visual.prefs, colors: visual.colors(now.image), cover: now.image)
+                VisualLayers(cover: now.image)
                 Color.clear.contentShape(Rectangle())
                     .gesture(TapGesture(count: 2).onEnded { deck.toggle() }.exclusively(before: TapGesture().onEnded {
                         touched = Date()
@@ -178,6 +179,24 @@ private struct ClockText: View {
     }
 }
 
+/// Картинка заставки, под ней своё видео, если выбрано оно.
+struct VisualLayers: View {
+    let cover: UIImage?
+    @EnvironmentObject private var visual: VisualStore
+    @EnvironmentObject private var ear: Ear
+    @ObservedObject private var nature = NatureStore.shared
+
+    var body: some View {
+        ZStack {
+            if VisualScene.named(visual.prefs.scene).theme == "video", let u = nature.video {
+                LoopingVideo(url: u).id(u)
+                Color.black.opacity(visual.prefs.photoDim * 0.6)
+            }
+            VisualView(ear: ear, prefs: visual.prefs, colors: visual.colors(cover), cover: cover)
+        }
+    }
+}
+
 /// Заставка вместо обложки на экране плеера.
 struct VisualCard: View {
     let size: CGFloat
@@ -187,7 +206,7 @@ struct VisualCard: View {
     @StateObject private var now = NowCover()
 
     var body: some View {
-        VisualView(ear: ear, prefs: visual.prefs, colors: visual.colors(now.image), cover: now.image)
+        VisualLayers(cover: now.image)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.08, style: .continuous))
             .task(id: deck.nowKey + "\(deck.isBuffering)") { await now.update(deck) }
@@ -196,18 +215,20 @@ struct VisualCard: View {
 
 struct VisualSettings: View {
     @EnvironmentObject private var visual: VisualStore
+    @ObservedObject private var nature = NatureStore.shared
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var movie: PhotosPickerItem?
+    @State private var busy = false
     @State private var naming = false
     @State private var name = ""
 
     var body: some View {
         Form {
-            Section("Заставка") {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) { ForEach(VisualScene.all) { s in tile(s).id(s.id) } }.padding(.vertical, 4)
-                    }
-                    .onAppear { reader.scrollTo(visual.prefs.scene, anchor: .center) }
-                }
+            row("Природа", VisualScene.nature)
+            own
+            row("Движение под музыку", VisualScene.drawn)
+            if current.theme != "" { photo }
+            Section("Показ") {
                 Toggle("Вместо обложки в плеере", isOn: $visual.prefs.onDeck)
                 Picker("Менять заставку", selection: $visual.prefs.change) {
                     Text("Нет").tag(0); Text("С каждой песней").tag(-1)
@@ -216,7 +237,7 @@ struct VisualSettings: View {
                 if visual.prefs.change != 0 { Toggle("В случайном порядке", isOn: $visual.prefs.shuffle) }
             }
             colors
-            Section("Движение") {
+            Section("Отклик") {
                 slider("Отклик на звук", $visual.prefs.power, 0.3...2, 1)
                 slider("Скорость", $visual.prefs.speed, 0.2...3, 1)
                 slider("Яркость", $visual.prefs.light, 0.3...1.5, 1)
@@ -253,6 +274,91 @@ struct VisualSettings: View {
             Button("Отмена", role: .cancel) {}
             Button("Сохранить") { visual.savePalette(name) }
         }
+    }
+
+    private var current: VisualScene { VisualScene.named(visual.prefs.scene) }
+
+    private func row(_ title: String, _ list: [VisualScene]) -> some View {
+        Section(title) {
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) { ForEach(list) { s in tile(s).id(s.id) } }.padding(.vertical, 4)
+                }
+                .frame(height: 156)
+                .onAppear { if list.contains(current) { reader.scrollTo(current.id, anchor: .center) } }
+            }
+        }
+    }
+
+    private var own: some View {
+        Section {
+            PhotosPicker(selection: $photos, maxSelectionCount: 50, matching: .images) { Label("Добавить свои фото", systemImage: "photo.badge.plus") }
+            PhotosPicker(selection: $movie, matching: .videos) { Label(nature.video == nil ? "Выбрать своё видео" : "Заменить видео", systemImage: "video.badge.plus") }
+            if busy { HStack { ProgressView(); Text("Добавляю").foregroundStyle(.secondary) } }
+            if !nature.own.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(nature.own, id: \.self) { u in
+                            Thumb(url: u).overlay(alignment: .topTrailing) {
+                                Button { nature.remove(u) } label: { Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6)).padding(4) }
+                                    .buttonStyle(.borderless).accessibilityLabel("Убрать фото")
+                            }
+                        }
+                    }
+                }
+                .frame(height: 84)
+            }
+            if nature.video != nil { Button("Убрать видео", role: .destructive) { nature.removeVideo() } }
+        } header: { Text("Своё") } footer: { Text(nature.message ?? "Видео играет по кругу без звука, чтобы не мешать музыке.") }
+        .onChange(of: photos) { items in if !items.isEmpty { take(items) } }
+        .onChange(of: movie) { item in if let item { take(item) } }
+    }
+
+    private func take(_ items: [PhotosPickerItem]) {
+        photos = []
+        busy = true
+        Task {
+            var added = 0
+            for i in items { if let d = try? await i.loadTransferable(type: Data.self), nature.add(d) { added += 1 } }
+            busy = false
+            nature.message = added < items.count ? "Добавлено \(added) из \(items.count). Остальные не удалось получить из «Фото»." : nil
+            if added > 0 { visual.prefs.scene = VisualScene.nature.first { $0.theme == "own" }?.id ?? 0 }
+        }
+    }
+    private func take(_ item: PhotosPickerItem) {
+        movie = nil
+        busy = true
+        Task {
+            if let m = try? await item.loadTransferable(type: PickedMovie.self) {
+                nature.message = nil
+                nature.setVideo(m.url)
+                if nature.video != nil { visual.prefs.scene = VisualScene.nature.first { $0.theme == "video" }?.id ?? 0 }
+            } else { nature.message = "Видео не удалось получить из «Фото»." }
+            busy = false
+        }
+    }
+
+    private var photo: some View {
+        Section {
+            if current.isPhoto {
+                Picker("Менять снимок", selection: $visual.prefs.photoEvery) {
+                    Text("Не менять").tag(0)
+                    ForEach([10, 20, 30], id: \.self) { Text("Раз в \($0) с").tag($0) }
+                    Text("Раз в минуту").tag(60); Text("Раз в 3 минуты").tag(180)
+                }
+            }
+            Picker("Эффект", selection: $visual.prefs.photoEffect) {
+                if current.isPhoto { Text("Подходящий").tag(-1) }
+                ForEach(Array(["Нет", "Снег", "Дождь", "Блики", "Лучи солнца", "Светлячки", "Белые голуби", "Листопад", "Туман"].enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+            }
+            Picker("Звук поверх", selection: $visual.prefs.photoOverlay) { Text("Нет").tag(0); Text("Столбики").tag(1); Text("Волна").tag(2); Text("Кольцо").tag(3) }
+            if current.isPhoto {
+                slider("Движение камеры", $visual.prefs.photoMotion, 0...2, 1)
+                slider("Окраска палитрой", $visual.prefs.photoTint, 0...1, 0)
+            }
+            slider("Затемнение", $visual.prefs.photoDim, 0...1, 0.25)
+            NavigationLink("Авторы фотографий") { NatureCredits() }
+        } header: { Text("Фото и видео") }
     }
 
     private var colors: some View {
@@ -297,10 +403,15 @@ struct VisualSettings: View {
 
     private func tile(_ s: VisualScene) -> some View {
         let on: Bool = visual.prefs.scene == s.id
-        return Button { visual.prefs.scene = s.id } label: {
+        return Button {
+            if nature.isReady(s) { visual.prefs.scene = s.id } else { nature.message = s.theme == "video" ? "Сначала выберите видео кнопкой ниже." : "Сначала добавьте фото кнопкой ниже." }
+        } label: {
             VStack(spacing: 5) {
                 Group {
-                    if let i = UIImage(named: "scene-\(s.id).jpg") { Image(uiImage: i).resizable().scaledToFill() } else { Color.black }
+                    if s.theme.isEmpty {
+                        if let i = UIImage(named: "scene-\(s.id).jpg") { Image(uiImage: i).resizable().scaledToFill() } else { Color.black }
+                    } else if let u = nature.photos(s).first?.url { Thumb(url: u) }
+                    else { ZStack { Color(.tertiarySystemFill); Image(systemName: s.theme == "video" ? "video" : "photo.on.rectangle").font(.title2).foregroundStyle(.secondary) } }
                 }
                 .frame(width: 84, height: 112).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Color.accentColor : Color.clear, lineWidth: 3))
@@ -338,6 +449,26 @@ struct VisualSettings: View {
                 if abs(value.wrappedValue - normal) > 0.01 { Button("Сбросить") { value.wrappedValue = normal }.buttonStyle(.borderless).font(.subheadline) }
             }
             Slider(value: value, in: range).accessibilityLabel(title)
+        }
+    }
+}
+
+/// Маленькая картинка из файла, без загрузки снимка целиком.
+private struct Thumb: View {
+    let url: URL
+    @State private var image: UIImage?
+    var body: some View {
+        ZStack {
+            Color(.tertiarySystemFill)
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+        }
+        .frame(minWidth: 84, maxWidth: 84, minHeight: 84, maxHeight: 112).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .task(id: url) {
+            let u = url
+            image = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let d = try? Data(contentsOf: u), let i = NatureStore.shrink(d, side: 400) else { return nil }
+                return UIImage(cgImage: i)
+            }.value
         }
     }
 }

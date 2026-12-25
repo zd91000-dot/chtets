@@ -63,9 +63,9 @@ final class VisualTests: XCTestCase {
         v.palette = v.prefs.saved[0].id
         v.deletePalette(v.prefs.saved[0].id)
         XCTAssertEqual(v.palette, "timbre")
-        v.prefs.scene = 0
+        v.prefs.scene = 5
         v.step(-1)
-        XCTAssertEqual(v.prefs.scene, VisualScene.all.count - 1)
+        XCTAssertEqual(v.prefs.scene, 4)
     }
 
     /// Каждая заставка собирается и рисует не пустой экран.
@@ -85,12 +85,12 @@ final class VisualTests: XCTestCase {
         for i in 0..<64 { sound.bands[i] = 0.7 - Float(i) / 128; sound.peaks[i] = 0.8 }
         sound.bass = 0.5; sound.level = 0.5; sound.left = 0.5; sound.right = 0.6
         var dark: [String] = []
-        for s in VisualScene.all {
+        for s in VisualScene.drawn {
             var look = VisualRenderer.Look()
             look.scene = s.id
             look.colors = [SIMD3(0.36, 0.25, 0.95), SIMD3(0.95, 0.28, 0.62), SIMD3(1, 0.66, 0.25)]
             let u = VisualShader.uniforms(look, sound, size: CGSize(width: w, height: h), time: 31.7)
-            XCTAssertEqual(u.count, 284)
+            XCTAssertEqual(u.count, 300)
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = target
             pass.colorAttachments[0].loadAction = .clear
@@ -100,6 +100,7 @@ final class VisualTests: XCTestCase {
             e.setRenderPipelineState(state)
             e.setFragmentBytes(u, length: u.count * 4, index: 0)
             e.setFragmentTexture(cover, index: 0)
+            e.setFragmentTexture(cover, index: 1)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
             let copy = try XCTUnwrap(b.makeBlitCommandEncoder())
@@ -114,7 +115,7 @@ final class VisualTests: XCTestCase {
             if top < 90 { dark.append("\(s.name) \(top)") }
         }
         XCTAssertTrue(dark.isEmpty, "\(dark)")
-        for s in VisualScene.all { XCTAssertNotNil(UIImage(named: "scene-\(s.id).jpg"), s.name) }
+        for s in VisualScene.drawn { XCTAssertNotNil(UIImage(named: "scene-\(s.id).jpg"), s.name) }
     }
 
     /// Заставка слышит ту же песню и идёт вровень с ней.
@@ -155,6 +156,52 @@ final class VisualTests: XCTestCase {
         _ = ear.frame()
         XCTAssertFalse(ear.isLive)
         ear.close()
+    }
+
+    /// Снимки на месте, у каждого есть автор и лицензия, в каждой теме есть что показать.
+    func testNaturePhotos() throws {
+        let list = NaturePhoto.bundled
+        XCTAssertGreaterThan(list.count, 30)
+        for p in list {
+            let u = try XCTUnwrap(p.url, p.file)
+            let data = try Data(contentsOf: u)
+            let i = try XCTUnwrap(NatureStore.shrink(data, side: 3000), p.file)
+            XCTAssertGreaterThanOrEqual(min(i.width, i.height), 1200, p.file)
+            XCTAssertFalse(p.author.isEmpty || p.license.isEmpty || p.page.isEmpty, p.file)
+        }
+        for s in VisualScene.nature where !["own", "video", "all"].contains(s.theme) {
+            XCTAssertGreaterThanOrEqual(list.filter { $0.theme == s.theme }.count, 2, s.name)
+        }
+        XCTAssertEqual(Set(VisualScene.all.map(\.id)).count, VisualScene.all.count)
+    }
+
+    /// Снимки сменяют друг друга наплывом, без пустого экрана между ними.
+    func testSlidesChange() async throws {
+        guard let device = VisualShader.device else { throw XCTSkip("Нет видеокарты") }
+        let store = NatureStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("nature-" + UUID().uuidString))
+        for color in [UIColor.red, .green] {
+            let i = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { c in color.setFill(); c.fill(CGRect(x: 0, y: 0, width: 300, height: 200)) }
+            XCTAssertTrue(store.add(try XCTUnwrap(i.pngData())))
+        }
+        XCTAssertFalse(store.add(Data("не картинка".utf8)))
+        XCTAssertEqual(store.own.count, 2)
+        let scene = try XCTUnwrap(VisualScene.nature.first { $0.theme == "own" })
+        XCTAssertTrue(store.isReady(scene))
+        let slides = NatureSlides(device)
+        slides.set("a", store.photos(scene))
+        var time = 0.0, seen: Set<String> = [], blended = false, empty = false
+        for _ in 0..<200 {
+            let k = slides.update(time, every: 8)
+            if let c = slides.current { seen.insert(c.photo.file) } else if !seen.isEmpty { empty = true }
+            if k > 0.2 && k < 0.8 { blended = true }
+            time += 0.2
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(seen.count, 2)
+        XCTAssertTrue(blended)
+        XCTAssertFalse(empty)
+        store.remove(store.own[0])
+        XCTAssertEqual(store.own.count, 1)
     }
 
     func testOutputIsKnown() {
