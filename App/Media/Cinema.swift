@@ -92,7 +92,8 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
 
     init(library: VideoLibrary) {
         self.library = library
-        let p = Stored.load("videoPrefs", fallback: VideoPrefs())
+        var p = Stored.load("videoPrefs", fallback: VideoPrefs())
+        if !p.turnRenewed { p.turnRenewed = true; if p.turn == "auto" { p.turn = "tilt" } }
         prefs = p
         vlc = Cinema.makePlayer(p)
         super.init()
@@ -216,8 +217,12 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         updateNowPlaying()
     }
 
+    /// Временное ускорение, пока палец удерживают на видео.
+    var boost = false { didSet { if boost != oldValue { vlc.rate = rate } } }
+    private var rate: Float { boost ? Float(max(2, prefs.speed)) : Float(prefs.speed) }
+
     private func applyPicture() {
-        vlc.rate = Float(prefs.speed)
+        vlc.rate = rate
         vlc.audio?.volume = Int32(prefs.volume)
         switch prefs.aspect {
         case "16:9", "4:3":
@@ -405,7 +410,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
                 isBuffering = false
                 drops = 0
                 // Пока звук не пошёл, движок пропускает громкость мимо ушей.
-                vlc.rate = Float(prefs.speed)
+                vlc.rate = rate
                 vlc.audio?.volume = Int32(prefs.volume)
                 updateNowPlaying()
             }

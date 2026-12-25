@@ -40,6 +40,22 @@ struct ScreenView: UIViewRepresentable {
     }
 }
 
+/// Кнопка поверх видео. Свой стиль нужен, чтобы настройка iPhone «Формы кнопок» не добавляла подложки и не раздвигала ряд за край экрана.
+private struct PlayerKey: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.5 : 1).scaleEffect(configuration.isPressed ? 0.9 : 1)
+    }
+}
+
+/// Серая «таблетка» с действием под видео.
+private struct PillKey: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14).frame(height: 38)
+            .foregroundStyle(Color.primary).background(Color(.secondarySystemFill), in: Capsule()).opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// Экран просмотра. Прямо: видео сверху, под ним название, действия и что смотреть дальше. Стрелки разворачивают видео на весь экран.
 struct CinemaView: View {
     @EnvironmentObject private var cinema: Cinema
     @Environment(\.dismiss) private var dismiss
@@ -51,85 +67,220 @@ struct CinemaView: View {
     @State private var hintID = 0
     @State private var gesture: Gesture?
     @State private var startValue = 0.0
-    @State private var settings = false
+    @State private var menu = false
     @State private var picking = false
+    /// Развёрнуто без поворота: для вертикальных роликов и iPad.
+    @State private var tallFull = false
+    @State private var jump: (back: Bool, seconds: Int, at: Date)?
+    @GestureState private var holding = false
     @ObservedObject private var turn = ScreenTurn.shared
 
     /// Для снимка экрана при автоматической сборке.
     private static let pinned = ProcessInfo.processInfo.arguments.contains("-videoPlay")
 
-    private enum Gesture { case seek, light, sound }
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private enum Gesture { case seek, light, sound, pull }
+    private let tick = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     var body: some View {
         GeometryReader { g in
-            ZStack {
-                Color.black
-                ScreenView(video: cinema.screen, fill: cinema.prefs.aspect == "fill", size: cinema.size)
-                Color.clear.contentShape(Rectangle())
-                    .gesture(taps(g.size))
-                    .simultaneousGesture(drags(g.size))
-                    .simultaneousGesture(MagnificationGesture().onEnded { k in
-                        guard !locked else { return }
-                        cinema.prefs.aspect = k > 1 ? "fill" : "fit"
-                        show("arrow.up.left.and.arrow.down.right", k > 1 ? "Во весь экран" : "Вписать")
-                    })
-                if cinema.isActive && cinema.isBuffering { ProgressView().controlSize(.large).tint(.white) }
-                if let hint { hintView(hint.icon, hint.text) }
-                if controls { panel.padding(.horizontal, max(16, g.safeAreaInsets.leading)).padding(.vertical, 12).padding(.top, g.safeAreaInsets.top).padding(.bottom, g.safeAreaInsets.bottom) }
+            let full = tallFull || g.size.width > g.size.height
+            VStack(spacing: 0) {
+                stage(full: full, edges: g.safeAreaInsets)
+                    .frame(maxWidth: .infinity).frame(height: full ? nil : Self.height(width: g.size.width, screen: g.size.height, video: cinema.size))
+                if !full { CinemaPage().frame(maxHeight: .infinity) }
             }
-            .ignoresSafeArea()
+            .ignoresSafeArea(edges: full ? .all : [])
         }
         .background(Color.black.ignoresSafeArea())
-        .foregroundStyle(.white)
-        .tint(.white)
-        .statusBarHidden(!controls)
-        .persistentSystemOverlays(controls ? .automatic : .hidden)
+        .statusBarHidden((tallFull || turn.isWide) && !controls)
+        .persistentSystemOverlays((tallFull || turn.isWide) && !controls ? .hidden : .automatic)
         .preferredColorScheme(.dark)
         .onReceive(tick) { _ in
-            let busy = settings || picking || dragging != nil || !cinema.isActive
-            if controls, !busy, !Self.pinned, Date().timeIntervalSince(touched) > 4 { withAnimation { controls = false } }
+            let busy = menu || picking || dragging != nil || !cinema.isActive
+            if controls, !busy, !Self.pinned, Date().timeIntervalSince(touched) > 3.5 { withAnimation { controls = false } }
+            if let j = jump, Date().timeIntervalSince(j.at) > 0.8 { withAnimation { jump = nil } }
         }
         .onAppear { turn.open(cinema.prefs.turn, video: cinema.size) }
-        .onDisappear { cinema.close(); turn.close() }
+        .onDisappear { cinema.boost = false; cinema.close(); turn.close() }
         .onChange(of: cinema.size) { turn.fit($0) }
         .onChange(of: cinema.prefs.turn) { turn.use($0, video: cinema.size) }
-        .sheet(isPresented: $settings) { NavigationStack { VideoSettings(live: true).sheetTitle("Настройки видео") }.tint(.indigo) }
+        .onChange(of: holding) { cinema.boost = $0 }
+        .sheet(isPresented: $menu, onDismiss: { touched = Date() }) { CinemaMenu(lock: { locked = true; menu = false }, addFile: { menu = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { picking = true } }) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in if case .success(let u) = r { cinema.addSubtitles(u) } }
         .alert("Видео", isPresented: Binding(get: { cinema.errorText != nil }, set: { if !$0 { cinema.errorText = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(cinema.errorText ?? "") }
     }
 
+    /// Высота видео над страницей: по форме ролика, но не больше половины экрана.
+    static func height(width: CGFloat, screen: CGFloat, video: CGSize) -> CGFloat {
+        let ratio = video.width > 0 && video.height > 0 ? video.height / video.width : 9 / 16
+        return min(max(width * ratio, width * 0.42), max(width * 9 / 16, screen * 0.55))
+    }
+
+    // MARK: Видео
+
+    private func stage(full: Bool, edges: EdgeInsets) -> some View {
+        GeometryReader { g in
+            ZStack {
+                Color.black
+                ScreenView(video: cinema.screen, fill: full && cinema.prefs.aspect == "fill", size: cinema.size)
+                if cinema.time <= 0, let link = cinema.video?.web?.cover, !link.isEmpty {
+                    AsyncImage(url: URL(string: link)) { $0.resizable().scaledToFit() } placeholder: { Color.clear }.allowsHitTesting(false)
+                }
+                Color.clear.contentShape(Rectangle())
+                    .gesture(taps(g.size))
+                    .simultaneousGesture(drags(g.size, full))
+                    .simultaneousGesture(hold)
+                    .simultaneousGesture(MagnificationGesture().onEnded { k in
+                        guard !locked, full else { return }
+                        cinema.prefs.aspect = k > 1 ? "fill" : "fit"
+                        show("arrow.up.left.and.arrow.down.right", k > 1 ? "Во весь экран" : "Вписать")
+                    })
+                if controls && !locked { Color.black.opacity(0.42).allowsHitTesting(false) }
+                if let j = jump { jumpView(j.back, j.seconds) }
+                if let hint { hintView(hint.icon, hint.text) }
+                if holding && !locked {
+                    Label("Скорость 2×", systemImage: "forward.fill").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.black.opacity(0.6), in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, full ? 40 : 10).allowsHitTesting(false)
+                }
+                panel(full: full)
+                    .padding(.leading, full ? max(12, edges.leading) : 4).padding(.trailing, full ? max(12, edges.trailing) : 4)
+                    .padding(.top, full ? max(8, edges.top) : 0).padding(.bottom, full ? max(10, edges.bottom) : 0)
+                    .frame(width: g.size.width, height: g.size.height)
+                // Прямо полоска времени лежит на нижнем крае видео и видна всегда.
+                if !full, cinema.canSeek, !locked {
+                    Scrubber(time: cinema.time, length: cinema.duration, dragging: $dragging, big: controls) { cinema.seek(to: $0); touched = Date() }
+                        .frame(maxHeight: .infinity, alignment: .bottom).offset(y: 11)
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .foregroundStyle(.white)
+        .tint(.white)
+        .zIndex(1)
+    }
+
+    @ViewBuilder private func panel(full: Bool) -> some View {
+        if locked {
+            if controls {
+                Button { locked = false; touched = Date() } label: {
+                    Label("Разблокировать", systemImage: "lock.open.fill").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 16).frame(height: 44).background(.black.opacity(0.6), in: Capsule())
+                }
+                .buttonStyle(PlayerKey()).frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        } else if controls {
+            ZStack {
+                VStack(spacing: 0) { top(full); Spacer(minLength: 0); bottom(full) }
+                middle(full)
+                if let d = dragging {
+                    Text(clock(d)).font(.system(size: 20, weight: .semibold).monospacedDigit()).padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.7), in: Capsule()).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 56).allowsHitTesting(false)
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func top(_ full: Bool) -> some View {
+        HStack(spacing: 0) {
+            key(full ? "arrow.down.right.and.arrow.up.left" : "chevron.down", full ? "Свернуть" : "Закрыть") { if full { resize(full) } else { dismiss() } }
+            if full { Text(cinema.video?.title ?? "").font(.system(size: 16, weight: .semibold)).lineLimit(1).padding(.leading, 4) }
+            Spacer(minLength: 8)
+            RoutePicker(white: true).frame(width: 44, height: 44).accessibilityLabel("Выбрать устройство")
+            key(cinema.subtitle >= 0 ? "captions.bubble.fill" : "captions.bubble", "Субтитры") {
+                if cinema.subtitles.isEmpty { show("captions.bubble", "Субтитров нет") }
+                else if cinema.subtitle >= 0 { cinema.setSubtitle(-1); show("captions.bubble", "Субтитры выключены") }
+                else if let s = cinema.subtitles.first { cinema.setSubtitle(s.id); show("captions.bubble.fill", "Субтитры: " + s.name) }
+            }
+            key("gearshape", "Настройки видео") { menu = true }
+        }
+    }
+
+    private func middle(_ full: Bool) -> some View {
+        HStack(spacing: full ? 56 : 34) {
+            key("backward.end.fill", "Предыдущее", 24) { cinema.previous() }
+            Button { touched = Date(); cinema.toggle() } label: {
+                ZStack {
+                    if cinema.isActive && cinema.isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                    else { Image(systemName: cinema.isActive ? "pause.fill" : "play.fill").font(.system(size: full ? 40 : 34)) }
+                }
+                .frame(width: 72, height: 72).background(.black.opacity(0.35), in: Circle())
+            }
+            .buttonStyle(PlayerKey()).accessibilityLabel(cinema.isActive ? "Пауза" : "Смотреть")
+            key("forward.end.fill", "Следующее", 24) { cinema.next() }.disabled(!cinema.hasNext).opacity(cinema.hasNext ? 1 : 0.35)
+        }
+    }
+
+    private func bottom(_ full: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if cinema.canSeek {
+                    Text(clock(dragging ?? cinema.time)) + Text(" / " + clock(cinema.duration)).foregroundColor(.white.opacity(0.7))
+                }
+                if cinema.prefs.speed != 1 { Text(speedText(cinema.prefs.speed)).padding(.horizontal, 6).background(.white.opacity(0.2), in: Capsule()) }
+                Spacer(minLength: 0)
+                key(full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", full ? "Свернуть" : "Во весь экран") { resize(full) }
+            }
+            .font(.system(size: 13, weight: .medium).monospacedDigit()).padding(.leading, 8)
+            if full, cinema.canSeek {
+                Scrubber(time: cinema.time, length: cinema.duration, dragging: $dragging, big: true) { cinema.seek(to: $0); touched = Date() }
+            }
+        }
+        .padding(.bottom, full ? 0 : 6)
+    }
+
+    /// Стрелки: широкое видео поворачивает экран, вертикальное разворачивается прямо.
+    private func resize(_ full: Bool) {
+        if tallFull { withAnimation { tallFull = false }; if turn.isWide { turn.toggle() }; return }
+        let tall = cinema.size.height > cinema.size.width
+        if UIDevice.current.userInterfaceIdiom == .phone, turn.isWide || !tall { turn.toggle() }
+        else if !full { withAnimation { tallFull = true } }
+    }
+
     // MARK: Жесты
 
     private func taps(_ size: CGSize) -> some SwiftUI.Gesture {
-        SpatialTapGesture(count: 2).onEnded { t in
-            guard !locked else { return }
+        SpatialTapGesture(count: 2).onEnded { leap($0.location.x < size.width / 2) }
+        .exclusively(before: SpatialTapGesture().onEnded { t in
+            // Пока видна отметка перемотки, каждое касание той же стороны добавляет ещё шаг.
             let back = t.location.x < size.width / 2
-            cinema.skip(seconds: back ? -1 : 1)
-            show(back ? "gobackward" : "goforward", "\(cinema.prefs.skip) с")
-        }
-        .exclusively(before: TapGesture().onEnded {
+            if let j = jump, j.back == back { leap(back); return }
             touched = Date()
             withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() }
         })
     }
+    private func leap(_ back: Bool) {
+        guard !locked, cinema.canSeek else { return }
+        cinema.skip(seconds: back ? -1 : 1)
+        let before = jump?.back == back ? jump?.seconds ?? 0 : 0
+        jump = (back, before + cinema.prefs.skip, Date())
+    }
 
-    private func drags(_ size: CGSize) -> some SwiftUI.Gesture {
+    /// Удержание пальца ускоряет видео вдвое, пока палец не отпустят.
+    private var hold: some SwiftUI.Gesture {
+        LongPressGesture(minimumDuration: 0.45, maximumDistance: 12).sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($holding) { v, on, _ in if case .second(true, _) = v, !locked, cinema.isActive { on = true } }
+    }
+
+    private func drags(_ size: CGSize, _ full: Bool) -> some SwiftUI.Gesture {
         DragGesture(minimumDistance: 18)
             .onChanged { d in
-                // У краёв экрана жесты принадлежат iOS.
-                guard !locked, cinema.prefs.gestures, d.startLocation.y > 50, d.startLocation.y < size.height - 110 else { return }
+                guard !locked, !holding else { return }
                 if gesture == nil {
-                    if abs(d.translation.width) > abs(d.translation.height) { gesture = .seek; startValue = cinema.time }
+                    // У краёв экрана жесты принадлежат iOS.
+                    if full, d.startLocation.y < 40 || d.startLocation.y > size.height - 40 { return }
+                    let middle = d.startLocation.x > size.width * 0.33 && d.startLocation.x < size.width * 0.67
+                    if abs(d.translation.width) > abs(d.translation.height) {
+                        guard cinema.prefs.gestures, cinema.canSeek else { return }
+                        gesture = .seek; startValue = cinema.time
+                    } else if !full || middle || !cinema.prefs.gestures { gesture = .pull }
                     else if d.startLocation.x < size.width / 2 { gesture = .light; startValue = Double(UIScreen.main.brightness) }
                     else { gesture = .sound; startValue = Double(cinema.prefs.volume) }
                 }
                 let up = -Double(d.translation.height / max(size.height, 1))
                 switch gesture {
                 case .seek:
-                    guard cinema.canSeek else { return }
                     let to = min(max(0, startValue + Double(d.translation.width / max(size.width, 1)) * 180), cinema.duration)
                     dragging = to
                     show(to < startValue ? "backward.fill" : "forward.fill", clock(to))
@@ -141,11 +292,16 @@ struct CinemaView: View {
                     let v = Int(min(max(0, startValue + up * 200), 200))
                     cinema.prefs.volume = v
                     show(v == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", "\(v) %")
-                case nil: break
+                case .pull, nil: break
                 }
             }
-            .onEnded { _ in
+            .onEnded { d in
                 if gesture == .seek, let to = dragging { cinema.seek(to: to) }
+                if gesture == .pull {
+                    // Вверх – на весь экран, вниз – свернуть, а из маленького окна закрыть.
+                    if d.translation.height < -50, !full { resize(false) }
+                    else if d.translation.height > 60 { if full { resize(true) } else { dismiss() } }
+                }
                 dragging = nil
                 gesture = nil
             }
@@ -161,164 +317,213 @@ struct CinemaView: View {
         }
     }
     private func hintView(_ icon: String, _ text: String) -> some View {
-        VStack(spacing: 6) { Image(systemName: icon).font(.title); Text(text).font(.headline.monospacedDigit()) }
-            .padding(18).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .allowsHitTesting(false)
+        HStack(spacing: 8) { Image(systemName: icon); Text(text).monospacedDigit().lineLimit(1) }.font(.system(size: 16, weight: .semibold))
+            .padding(.horizontal, 14).padding(.vertical, 9).background(.black.opacity(0.7), in: Capsule())
+            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 48).allowsHitTesting(false)
     }
-
-    // MARK: Кнопки
-
-    @ViewBuilder private var panel: some View {
-        if locked {
-            VStack {
-                Spacer()
-                Button { locked = false; touched = Date() } label: { Label("Разблокировать", systemImage: "lock.open.fill").padding(12).background(.black.opacity(0.5), in: Capsule()) }
+    private func jumpView(_ back: Bool, _ seconds: Int) -> some View {
+        GeometryReader { g in
+            VStack(spacing: 6) {
+                Image(systemName: back ? "backward.fill" : "forward.fill").font(.system(size: 24))
+                Text("\(seconds) с").font(.system(size: 14, weight: .semibold).monospacedDigit())
             }
-        } else {
-            VStack {
-                top
-                Spacer()
-                middle
-                Spacer()
-                bottom
-            }
+            .frame(width: g.size.width * 0.4, height: g.size.height).background(.white.opacity(0.16))
+            .clipShape(Ellipse().scale(x: 1.5, y: 1.6, anchor: back ? .trailing : .leading))
+            .frame(maxWidth: .infinity, alignment: back ? .leading : .trailing)
         }
+        .allowsHitTesting(false)
     }
 
-    private var top: some View {
-        HStack(spacing: 4) {
-            button("xmark", "Закрыть") { dismiss() }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(cinema.video?.title ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let v = cinema.video { Text(v.isOnline ? (v.web?.source ?? "") + (cinema.variant.map { ", " + $0.label } ?? "") : v.details).font(.caption).opacity(0.75).lineLimit(1) }
-            }
-            Spacer(minLength: 4)
-            RoutePicker().frame(width: 40, height: 44).accessibilityLabel("Выбрать устройство для звука")
-            button("lock", "Заблокировать экран") { locked = true }
-            button("gearshape", "Настройки видео") { settings = true }
-        }
-        .background(shade)
-    }
-
-    private var middle: some View {
-        HStack(spacing: 26) {
-            button("backward.end.fill", "Предыдущее", .title3) { cinema.previous() }
-            button("gobackward", "Назад на \(cinema.prefs.skip) секунд", .title) { cinema.skip(seconds: -1) }
-            Button { touched = Date(); cinema.toggle() } label: {
-                Image(systemName: cinema.isActive ? "pause.fill" : "play.fill").font(.system(size: 34)).frame(width: 74, height: 74)
-                    .background(.black.opacity(0.45), in: Circle())
-            }
-            .accessibilityLabel(cinema.isActive ? "Пауза" : "Смотреть")
-            button("goforward", "Вперёд на \(cinema.prefs.skip) секунд", .title) { cinema.skip(seconds: 1) }
-            button("forward.end.fill", "Следующее", .title3) { cinema.next() }.disabled(!cinema.hasNext).opacity(cinema.hasNext ? 1 : 0.35)
-        }
-    }
-
-    private var bottom: some View {
-        let length = max(cinema.duration, 0.1)
-        return VStack(spacing: 4) {
-            if cinema.canSeek {
-                HStack(spacing: 10) {
-                    Text(clock(dragging ?? cinema.time))
-                    Slider(value: Binding(get: { min(dragging ?? cinema.time, length) }, set: { dragging = $0; touched = Date() }), in: 0...length) { editing in
-                        if !editing, let d = dragging { cinema.seek(to: d); dragging = nil }
-                    }
-                    .accessibilityLabel("Место в видео")
-                    Text("−" + clock(length - (dragging ?? cinema.time)))
-                }
-                .font(.caption.monospacedDigit())
-            }
-            HStack(spacing: 0) {
-                tracks
-                quality
-                speed
-                shape
-                timer
-                Spacer(minLength: 0)
-                Button { touched = Date(); turn.toggle() } label: {
-                    Label(turn.isWide ? "Вертикально" : "Повернуть", systemImage: turn.isWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .labelStyle(TurnLabel(wide: turn.isWide)).padding(.horizontal, 12).frame(height: 40)
-                        .background(.white.opacity(0.22), in: Capsule()).contentShape(Capsule())
-                }
-                .accessibilityLabel(turn.isWide ? "Показать вертикально" : "Повернуть экран горизонтально")
-                .contextMenu { TurnPicker(turn: $cinema.prefs.turn) }
-            }
-        }
-        .background(shade)
-    }
-
-    private var shade: some View { Color.black.opacity(0.35).blur(radius: 14).padding(-14).allowsHitTesting(false) }
-
-    private var tracks: some View {
-        Menu {
-            Menu("Звук") {
-                ForEach(cinema.audioTracks) { t in
-                    Button { cinema.setAudio(t.id) } label: { mark(t.name, t.id == cinema.audioTrack) }
-                }
-            }
-            Menu("Субтитры") {
-                Button { cinema.setSubtitle(-1) } label: { mark("Выключены", cinema.subtitle < 0) }
-                ForEach(cinema.subtitles) { t in
-                    Button { cinema.setSubtitle(t.id) } label: { mark(t.name, t.id == cinema.subtitle) }
-                }
-                Button { picking = true } label: { Label("Добавить из файла", systemImage: "folder") }
-            }
-        } label: { icon("captions.bubble") }
-        .accessibilityLabel("Звук и субтитры")
-    }
-
-    @ViewBuilder private var quality: some View {
-        if let v = cinema.video, v.isOnline, let list = v.variants, list.count > 1 {
-            Menu {
-                ForEach(list, id: \.url) { q in
-                    Button { cinema.setVariant(q) } label: { mark(q.size > 0 ? "\(q.label), \(sizeText(q.size))" : q.label, q == cinema.variant) }
-                }
-            } label: { icon("4k.tv") }
-            .accessibilityLabel("Качество")
-        }
-    }
-
-    private var speed: some View {
-        Menu {
-            ForEach([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3], id: \.self) { v in
-                Button { cinema.prefs.speed = v } label: { mark(speedText(v), abs(v - cinema.prefs.speed) < 0.01) }
-            }
-        } label: { icon("speedometer") }
-        .accessibilityLabel("Скорость")
-    }
-
-    private var shape: some View {
-        Menu {
-            ForEach([("fit", "Вписать"), ("fill", "Во весь экран"), ("16:9", "Растянуть 16:9"), ("4:3", "Растянуть 4:3")], id: \.0) { a in
-                Button { cinema.prefs.aspect = a.0 } label: { mark(a.1, cinema.prefs.aspect == a.0) }
-            }
-        } label: { icon("aspectratio") }
-        .accessibilityLabel("Размер картинки")
-    }
-
-    private var timer: some View {
-        Menu {
-            Button("Выключить") { cinema.setSleep(.off) }
-            Button("До конца видео") { cinema.setSleep(.endOfChapter) }
-            ForEach([15, 30, 45, 60, 90, 120], id: \.self) { m in Button("\(m) минут") { cinema.setSleep(.minutes(m)) } }
-        } label: { icon(cinema.sleep == .off ? "moon.zzz" : "moon.zzz.fill") }
-        .accessibilityLabel("Таймер сна")
-    }
-
-    private func mark(_ text: String, _ on: Bool) -> some View {
-        Label { Text(text) } icon: { if on { Image(systemName: "checkmark") } }
-    }
-    private func icon(_ name: String) -> some View { Image(systemName: name).font(.title3).frame(width: 46, height: 44).contentShape(Rectangle()) }
-    private func button(_ name: String, _ label: String, _ font: Font = .title3, _ action: @escaping () -> Void) -> some View {
-        Button { touched = Date(); action() } label: { Image(systemName: name).font(font).frame(width: 46, height: 46).contentShape(Rectangle()) }.accessibilityLabel(label)
+    private func key(_ name: String, _ label: String, _ size: CGFloat = 19, _ action: @escaping () -> Void) -> some View {
+        Button { touched = Date(); action() } label: { Image(systemName: name).font(.system(size: size, weight: .medium)).frame(width: 44, height: 44) }
+            .buttonStyle(PlayerKey()).accessibilityLabel(label)
     }
 }
 
-/// На узком экране рядом со значком не хватает места для подписи.
-private struct TurnLabel: LabelStyle {
-    let wide: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.icon.font(.body.weight(.semibold)); if wide { configuration.title.font(.footnote.weight(.semibold)) } }
+/// Красная полоска времени. Толще, пока её тянут.
+struct Scrubber: View {
+    let time: Double
+    let length: Double
+    @Binding var dragging: Double?
+    let big: Bool
+    let seek: (Double) -> Void
+
+    var body: some View {
+        GeometryReader { g in
+            let part = length > 0 ? min(max((dragging ?? time) / length, 0), 1) : 0
+            let thick: CGFloat = dragging != nil ? 6 : 3
+            ZStack(alignment: .leading) {
+                Rectangle().fill(.white.opacity(0.3)).frame(height: thick)
+                Rectangle().fill(Color.red).frame(width: g.size.width * part, height: thick)
+                if big || dragging != nil {
+                    let side: CGFloat = dragging != nil ? 18 : 12
+                    Circle().fill(Color.red).frame(width: side, height: side).offset(x: min(max(g.size.width * part - side / 2, 0), g.size.width - side))
+                }
+            }
+            .frame(height: g.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { d in dragging = Self.place(d.location.x, width: g.size.width, length: length) }
+                .onEnded { d in dragging = nil; seek(Self.place(d.location.x, width: g.size.width, length: length)) })
+        }
+        .frame(height: 22)
+        .accessibilityElement()
+        .accessibilityLabel("Место в видео").accessibilityValue(clock(time))
+        .accessibilityAdjustableAction { seek(time + ($0 == .increment ? 15 : -15)) }
+    }
+    static func place(_ x: CGFloat, width: CGFloat, length: Double) -> Double { min(max(Double(x / max(width, 1)), 0), 1) * length }
+}
+
+/// Нижняя шторка с настройками текущего видео.
+private struct CinemaMenu: View {
+    let lock: () -> Void
+    let addFile: () -> Void
+    @EnvironmentObject private var cinema: Cinema
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if let list = cinema.video?.variants, cinema.video?.isOnline == true, list.count > 1 {
+                        Picker(selection: Binding(get: { cinema.variant?.url ?? "" }, set: { u in if let q = list.first(where: { $0.url == u }) { cinema.setVariant(q) } })) {
+                            ForEach(list, id: \.url) { q in Text(q.size > 0 ? "\(q.label), \(sizeText(q.size))" : q.label).tag(q.url) }
+                        } label: { Label("Качество", systemImage: "slider.horizontal.3") }
+                    }
+                    Picker(selection: $cinema.prefs.speed) {
+                        ForEach(speeds, id: \.self) { Text($0 == 1 ? "Обычная" : speedText($0)).tag($0) }
+                    } label: { Label("Скорость", systemImage: "speedometer") }
+                    Picker(selection: Binding(get: { cinema.subtitle }, set: { cinema.setSubtitle($0) })) {
+                        Text("Выключены").tag(Int32(-1))
+                        ForEach(cinema.subtitles) { Text($0.name).tag($0.id) }
+                    } label: { Label("Субтитры", systemImage: "captions.bubble") }
+                    Button(action: addFile) { Label("Субтитры из файла", systemImage: "folder") }
+                    if cinema.audioTracks.count > 1 {
+                        Picker(selection: Binding(get: { cinema.audioTrack }, set: { cinema.setAudio($0) })) {
+                            ForEach(cinema.audioTracks) { Text($0.name).tag($0.id) }
+                        } label: { Label("Звуковая дорожка", systemImage: "waveform") }
+                    }
+                }
+                Section {
+                    Picker(selection: $cinema.prefs.aspect) {
+                        Text("Вписать").tag("fit"); Text("Во весь экран").tag("fill"); Text("Растянуть 16:9").tag("16:9"); Text("Растянуть 4:3").tag("4:3")
+                    } label: { Label("Размер картинки", systemImage: "aspectratio") }
+                    TurnPicker(turn: $cinema.prefs.turn)
+                    Toggle(isOn: $cinema.prefs.repeatOne) { Label("Повторять видео", systemImage: "repeat") }
+                    Menu {
+                        Button("Выключить") { cinema.setSleep(.off) }
+                        Button("До конца видео") { cinema.setSleep(.endOfChapter) }
+                        ForEach([15, 30, 45, 60, 90, 120], id: \.self) { m in Button("\(m) минут") { cinema.setSleep(.minutes(m)) } }
+                    } label: { Label(cinema.sleep == .off ? "Таймер сна" : "Таймер сна включён", systemImage: cinema.sleep == .off ? "moon.zzz" : "moon.zzz.fill") }
+                    Button(action: lock) { Label("Заблокировать экран", systemImage: "lock") }
+                }
+                Section { NavigationLink { VideoSettings(live: true).navigationTitle("Все настройки").navigationBarTitleDisplayMode(.inline) } label: { Label("Все настройки", systemImage: "gearshape") } }
+            }
+            .sheetTitle("Настройки")
+        }
+        .tint(.indigo)
+        .presentationDetents([.medium, .large])
+    }
+
+    private var speeds: [Double] {
+        let usual = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3]
+        return usual.contains(cinema.prefs.speed) ? usual : (usual + [cinema.prefs.speed]).sorted()
+    }
+}
+
+/// Страница под видео: название, действия, очередь и рекомендации.
+private struct CinemaPage: View {
+    @EnvironmentObject private var cinema: Cinema
+    @EnvironmentObject private var videos: VideoLibrary
+    @StateObject private var feed = VideoFeed()
+    @State private var opening: String?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if let v = cinema.video {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(v.title).font(.headline).lineLimit(3)
+                        Text([v.dateText, v.author, v.isOnline ? v.web?.source ?? "" : v.details].filter { !$0.isEmpty }.joined(separator: " · ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    actions(v)
+                }
+                if !next.isEmpty {
+                    HStack {
+                        Text("Далее").font(.headline)
+                        Spacer()
+                        Toggle("Автовоспроизведение", isOn: $cinema.prefs.autoNext).font(.footnote).fixedSize()
+                    }
+                    ForEach(next.prefix(30)) { VideoRow(video: $0, list: cinema.queue) }
+                }
+                if cinema.video?.isOnline == true {
+                    Text("Рекомендации").font(.headline)
+                    if feed.cards.isEmpty {
+                        if feed.loading { ProgressView().frame(maxWidth: .infinity).padding() }
+                        else if let e = feed.error { Text(e).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                    ForEach(feed.cards) { card($0) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.top, 18).padding(.bottom, 30)
+        }
+        .background(Color(.systemBackground))
+        .tint(.indigo)
+        .task(id: cinema.video?.isOnline == true) {
+            if cinema.video?.isOnline == true, feed.cards.isEmpty { await feed.refresh(language: cinema.prefs.webLanguage, only: cinema.prefs.onlyLanguage) }
+        }
+    }
+
+    private var next: [Video] {
+        guard let v = cinema.video, let i = cinema.queue.firstIndex(where: { $0.id == v.id }) else { return [] }
+        return Array(cinema.queue[(i + 1)...])
+    }
+
+    private func actions(_ v: Video) -> some View {
+        let on = videos.video(v.id)?.favorite ?? false
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button { videos.toggleFavorite(v) } label: { Label(on ? "В избранном" : "В избранное", systemImage: on ? "heart.fill" : "heart") }.buttonStyle(PillKey())
+                if v.isOnline, WebVideo.ticket(v, limit: 0) != nil {
+                    HStack(spacing: 0) { VideoDownloadButton(video: v, downloads: videos.downloads); Text("Скачать").font(.subheadline.weight(.medium)).padding(.trailing, 6) }
+                        .padding(.horizontal, 8).frame(height: 38).background(Color(.secondarySystemFill), in: Capsule())
+                }
+                if let page = URL(string: v.web?.page ?? ""), page.scheme != nil { ShareLink(item: page) { Label("Поделиться", systemImage: "square.and.arrow.up") }.buttonStyle(PillKey()) }
+            }
+        }
+    }
+
+    private func card(_ c: VideoFeed.Card) -> some View {
+        Button { open(c.item) } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    WideArt(link: c.item.cover, width: 140)
+                    if opening == c.id { Color.black.opacity(0.5); ProgressView().tint(.white) }
+                }
+                .frame(width: 140, height: 140 * 9 / 16).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(c.item.title).font(.subheadline.weight(.medium)).lineLimit(2)
+                    Text(c.item.author).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+                    Text([c.item.dateText, c.item.duration > 0 ? clock(c.item.duration) : ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(opening != nil)
+    }
+
+    private func open(_ i: WebVideoItem) {
+        opening = i.id
+        let before = cinema.video?.id
+        Task {
+            do {
+                let found = try await WebVideo.open(i)
+                Taste.shared.model.opened(i, videos: found.map(\.id))
+                // Пока видео открывалось, могли выбрать другое.
+                if let v = found.first, cinema.video?.id == before { Taste.shared.started += 1; cinema.play(v, in: found) }
+            } catch { cinema.errorText = "Видео не открылось. Попробуйте другое." }
+            opening = nil
+        }
     }
 }
 
@@ -326,7 +531,7 @@ struct TurnPicker: View {
     @Binding var turn: String
     var body: some View {
         Picker("Поворот экрана", selection: $turn) {
-            Text("Сам, по видео и наклону").tag("auto"); Text("По наклону телефона").tag("tilt")
+            Text("Как в YouTube: наклон и стрелки").tag("tilt"); Text("Сразу по форме видео").tag("auto")
             Text("Всегда горизонтально").tag("wide"); Text("Всегда вертикально").tag("tall")
         }
     }

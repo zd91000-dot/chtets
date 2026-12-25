@@ -29,7 +29,7 @@ for s in music radio web webSearch playlist; do
   xcrun simctl launch "$ID" app.chtets.reader -$s; sleep 14
   xcrun simctl io "$ID" screenshot out/$s.png
 done
-for s in video videoWeb videoFeed videoInterests; do
+for s in video videoWeb videoFeed; do
   xcrun simctl terminate "$ID" app.chtets.reader
   xcrun simctl launch "$ID" app.chtets.reader -$s; sleep 16
   xcrun simctl io "$ID" screenshot out/$s.png

@@ -3,10 +3,11 @@ import AVKit
 
 /// Кнопка выбора колонки, наушников или AirPlay.
 struct RoutePicker: UIViewRepresentable {
+    var white = false
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
-        v.tintColor = .label
-        v.activeTintColor = .systemIndigo
+        v.tintColor = white ? .white : .label
+        v.activeTintColor = white ? .white : .systemIndigo
         return v
     }
     func updateUIView(_ v: AVRoutePickerView, context: Context) {}

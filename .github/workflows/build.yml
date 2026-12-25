@@ -53,7 +53,7 @@ jobs:
       - if: github.job == 'test' && always()
         run: bash scripts/show_hang.sh
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh video
+        run: bash scripts/shot.sh videoPlay
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh videoFeed
       - if: github.job == 'test' && always()

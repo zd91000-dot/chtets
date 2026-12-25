@@ -386,6 +386,16 @@ final class VideoTests: XCTestCase {
         XCTAssertEqual(WebVideoItem(source: "archive", key: "a", title: "a", year: "1925").dateText, "1925 год")
     }
 
+    func testPlayerLayout() {
+        let film = CGSize(width: 1920, height: 1080), clip = CGSize(width: 1080, height: 1920)
+        XCTAssertEqual(CinemaView.height(width: 390, screen: 760, video: film), 390 * 9 / 16, accuracy: 1)
+        XCTAssertEqual(CinemaView.height(width: 390, screen: 760, video: .zero), 390 * 9 / 16, accuracy: 1)
+        XCTAssertEqual(CinemaView.height(width: 390, screen: 760, video: clip), 760 * 0.55, accuracy: 1)
+        XCTAssertEqual(Scrubber.place(195, width: 390, length: 100), 50, accuracy: 0.01)
+        XCTAssertEqual(Scrubber.place(-20, width: 390, length: 100), 0)
+        XCTAssertEqual(Scrubber.place(900, width: 390, length: 100), 100)
+    }
+
     func testMiniBar() {
         XCTAssertTrue(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: []))
         XCTAssertFalse(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: [2]))
