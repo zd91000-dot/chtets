@@ -25,7 +25,10 @@ struct VideoFeedView: View {
         }
         .refreshable { await feed.refresh(language: language) }
         // Отдельная задача: уход с вкладки не должен обрывать загрузку на полпути.
-        .onAppear { if feed.cards.isEmpty, !feed.loading { reload() } }
+        .onAppear {
+            if feed.cards.isEmpty, !feed.loading { reload() }
+            if ProcessInfo.processInfo.arguments.contains("-videoInterests") { interests = true }
+        }
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened { WebVideoPage(item: opened) }
         }

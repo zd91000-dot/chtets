@@ -49,13 +49,13 @@ struct VideoView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Раздел", selection: $section) {
-                    Text("Мои").tag(0); Text("Лента").tag(4); Text("Онлайн").tag(3); Text("Избранное").tag(1); Text("Недавние").tag(2)
+                    Text("Мои").tag(0); Text("Лента").tag(4); Text("Онлайн").tag(3); Image(systemName: "heart").accessibilityLabel("Избранное").tag(1); Image(systemName: "clock").accessibilityLabel("Недавние").tag(2)
                 }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                 progress
                 content
             }
-            .navigationTitle("Видео")
+            .navigationTitle([1: "Избранное", 2: "Недавние"][section] ?? "Видео")
             .searchable(text: $query, prompt: hint)
             .autocorrectionDisabled()
             .toolbar { toolbar }
@@ -181,7 +181,7 @@ struct VideoView: View {
     private func demo() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-videoWeb") { section = 3 }
-        if args.contains("-videoFeed") { section = 4 }
+        if args.contains("-videoFeed") || args.contains("-videoInterests") { section = 4 }
         if let i = args.firstIndex(of: "-videoPlay"), args.indices.contains(i + 1), !router.cinema, videos.importing == nil {
             let file = URL(fileURLWithPath: args[i + 1])
             Task {
