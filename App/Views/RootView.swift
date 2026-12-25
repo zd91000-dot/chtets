@@ -30,6 +30,11 @@ struct RootView: View {
             let args = ProcessInfo.processInfo.arguments
             if args.contains("-music") || args.contains("-web") || args.contains("-webSearch") || args.contains("-playlist") { router.tab = 1 }
             if args.contains("-radio") { router.tab = 2 }
+            if args.contains(where: { $0.hasPrefix("-visual") }) {
+                router.tab = 1
+                deck.play()
+                router.deck = true
+            }
             if args.contains(where: { $0.hasPrefix("-video") }) { router.tab = 3 }
         }
     }

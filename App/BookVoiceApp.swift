@@ -11,6 +11,8 @@ struct BookVoiceApp: App {
     @StateObject private var downloads: Downloads
     @StateObject private var videos: VideoLibrary
     @StateObject private var cinema: Cinema
+    @StateObject private var visual = VisualStore()
+    @StateObject private var ear: Ear
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var router = Router()
     @Environment(\.scenePhase) private var phase
@@ -27,7 +29,9 @@ struct BookVoiceApp: App {
         _videos = StateObject(wrappedValue: v)
         _cinema = StateObject(wrappedValue: Cinema(library: v))
         _radio = StateObject(wrappedValue: r)
-        _deck = StateObject(wrappedValue: Deck(music: m, radio: r))
+        let d = Deck(music: m, radio: r)
+        _deck = StateObject(wrappedValue: d)
+        _ear = StateObject(wrappedValue: Ear(deck: d))
         if !UserDefaults.standard.bool(forKey: "sampleAdded") {
             UserDefaults.standard.set(true, forKey: "sampleAdded")
             l.addText(title: "Быстрый старт", text: Library.sample)
@@ -47,6 +51,8 @@ struct BookVoiceApp: App {
                 .environmentObject(videos)
                 .environmentObject(cinema)
                 .environmentObject(router)
+                .environmentObject(visual)
+                .environmentObject(ear)
                 .tint(.indigo)
                 .onOpenURL { url in
                     if VideoLibrary.isVideo(url) { router.tab = 3; videos.importFiles([url]) }

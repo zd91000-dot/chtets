@@ -439,6 +439,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                OutputSection()
                 Section("Озвучка") {
                     NavigationLink("Голос для русских книг") { VoicePicker(language: "ru", embedded: true) }
                     NavigationLink("Голос для английских книг") { VoicePicker(language: "en", embedded: true) }

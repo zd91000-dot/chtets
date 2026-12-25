@@ -64,6 +64,13 @@ final class Deck: NSObject, ObservableObject, AudioSource {
     }
     private let network = NWPathMonitor()
     private var expensive = false
+    var isExpensive: Bool { expensive }
+
+    struct Listening { let url: URL; let isWeb: Bool; let options: [String] }
+    /// Откуда сейчас идёт звук: заставка слушает тот же источник.
+    private(set) var listening: Listening?
+    /// Место в песне по часам движка, без сглаживания.
+    var engineTime: Double { Double(vlc.time.intValue) / 1000 }
 
     var usesSkipButtons: Bool { false }
     var canSeek: Bool { if case .track = item { return true }; return false }
@@ -189,7 +196,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
                 media = VLCMedia(url: url)
                 media.addOption(":network-caching=3000")
                 // Викисклад ограничивает безымянные плееры, поэтому представляемся своим именем.
-                media.addOption(":http-user-agent=Tembr/2.2")
+                media.addOption(":http-user-agent=Tembr/2.4")
             } else {
                 let url = music.url(t)
                 guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }
@@ -203,6 +210,14 @@ final class Deck: NSObject, ObservableObject, AudioSource {
             duration = 0
         }
         media.addOption(":no-video")
+        switch item {
+        case .station(let s):
+            listening = URL(string: s.url).map { Listening(url: $0, isWeb: true, options: [":network-caching=\(Int(prefs.radioBuffer * 1000))"]) }
+        case .track(let chosen):
+            let t = music.track(chosen.id) ?? chosen
+            let link: URL? = !t.isOnline ? music.url(t) : WebMusic.needsWholeFile(t) ? WebMusic.cacheFile(t) : URL(string: t.web?.stream ?? "")
+            listening = link.map { Listening(url: $0, isWeb: !$0.isFileURL, options: $0.isFileURL ? [] : [":network-caching=3000", ":http-user-agent=Tembr/2.4"]) }
+        }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default)

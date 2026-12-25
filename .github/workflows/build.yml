@@ -42,11 +42,11 @@ jobs:
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh video
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh videoWeb
+        run: bash scripts/shot.sh visual
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh videoPlay
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh playlist
+        run: bash scripts/shot.sh visualSettings
       - if: github.job == 'test' && always()
         uses: actions/upload-artifact@v4
         with: { name: "test-output-${{ matrix.os }}", path: out }

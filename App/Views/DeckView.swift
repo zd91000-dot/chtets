@@ -21,6 +21,12 @@ struct DeckView: View {
     @State private var showSettings = false
     @State private var showEqualizer = false
     @State private var showQueue = false
+    @State private var showVisual = false
+    @State private var showVisualSettings = false
+    @State private var touched = Date()
+    @EnvironmentObject private var visual: VisualStore
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private var isCovered: Bool { showVisual || showVisualSettings || showSettings || showEqualizer || showQueue || dragging != nil }
 
     var body: some View {
         GeometryReader { g in
@@ -29,11 +35,24 @@ struct DeckView: View {
                     HStack {
                         icon("chevron.down", "Закрыть") { dismiss() }
                         Spacer()
+                        Menu {
+                            Button { showVisual = true } label: { Label("Открыть на весь экран", systemImage: "arrow.up.left.and.arrow.down.right") }
+                            Toggle(isOn: $visual.prefs.onDeck) { Label("Вместо обложки", systemImage: "sparkles.rectangle.stack") }
+                            Button { showVisualSettings = true } label: { Label("Цвета и настройки", systemImage: "paintpalette") }
+                        } label: { Image(systemName: "sparkles").font(.title3).frame(width: 48, height: 48) }
+                        .accessibilityLabel("Заставка")
                         RoutePicker().frame(width: 44, height: 44).accessibilityLabel("Выбрать устройство")
                         icon("gearshape", "Настройки звука") { showSettings = true }
                     }
-                    DeckArt(size: min(g.size.width - 80, g.size.height * 0.4))
+                    Button { showVisual = true } label: {
+                        ZStack {
+                            let side: CGFloat = min(g.size.width - 80, g.size.height * 0.4)
+                            if visual.prefs.onDeck && !showVisual { VisualCard(size: side) } else { DeckArt(size: side) }
+                        }
+                        .contentShape(Rectangle())
                         .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Открыть заставку на весь экран")
                     heading
                     if let t = deck.track, let web = t.web, t.isOnline { online(t, web) }
                     if deck.canSeek { slider }
@@ -46,6 +65,15 @@ struct DeckView: View {
                 .frame(minHeight: g.size.height, alignment: .top)
             }
         }
+        .simultaneousGesture(TapGesture().onEnded { touched = Date() })
+        .onChange(of: isCovered) { _ in touched = Date() }
+        .onReceive(tick) { _ in
+            let wait = visual.prefs.auto
+            if wait > 0, !isCovered, deck.isActive, Date().timeIntervalSince(touched) > Double(wait) { showVisual = true }
+        }
+        .onAppear { if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-visual") }) { showVisual = true } }
+        .fullScreenCover(isPresented: $showVisual) { VisualScreen() }
+        .sheet(isPresented: $showVisualSettings) { NavigationStack { VisualSettings().sheetTitle("Заставка") } }
         .sheet(isPresented: $showSettings) { NavigationStack { MediaSettings(isRadio: deck.station != nil).sheetTitle("Настройки звука") } }
         .sheet(isPresented: $showEqualizer) { NavigationStack { EqualizerView().sheetTitle("Эквалайзер") } }
         .sheet(isPresented: $showQueue) {
@@ -231,6 +259,8 @@ struct MediaSettings: View {
 
     var body: some View {
         Form {
+            OutputSection()
+            Section { NavigationLink("Заставка и цвета") { VisualSettings().navigationTitle("Заставка") } }
             Section("Звук") {
                 NavigationLink { EqualizerView().navigationTitle("Эквалайзер") } label: {
                     HStack { Text("Эквалайзер"); Spacer(); Text(deck.prefs.equalizerOn ? "Включён" : "Выключен").foregroundStyle(.secondary) }

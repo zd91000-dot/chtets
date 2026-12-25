@@ -319,6 +319,7 @@ struct VideoSettings: View {
 
     var body: some View {
         Form {
+            OutputSection()
             Section("Просмотр") {
                 Toggle("Продолжать с места остановки", isOn: $cinema.prefs.resume)
                 Toggle("Включать следующее видео", isOn: $cinema.prefs.autoNext)
