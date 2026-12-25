@@ -38,8 +38,8 @@ final class VideoTests: XCTestCase {
         for f in all {
             do {
                 let v = try await lib.importOne(f)
-                // MPG, VOB и TS раскрывают кадр на ходу: их размер проверяем после просмотра.
-                let late: Bool = ["mpg", "vob", "ts", "m2ts"].contains(f.pathExtension)
+                // MPG, VOB, TS и OGV раскрывают кадр на ходу: их размер проверяем после просмотра.
+                let late: Bool = ["mpg", "vob", "ts", "m2ts", "ogv"].contains(f.pathExtension)
                 if !late, v.width != 176 || v.height != 144 { bad.append("\(f.lastPathComponent): кадр \(v.width)×\(v.height)") }
                 if lib.cover(v.id) == nil { bare.append(f.lastPathComponent) }
                 var top = 0.0
