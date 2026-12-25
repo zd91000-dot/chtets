@@ -59,7 +59,7 @@ jobs:
       - if: github.job == 'test' && always()
         run: bash scripts/shot.sh videoWeb
       - if: github.job == 'test' && always()
-        run: bash scripts/shot.sh videoInterests
+        run: bash scripts/shot.sh visual
       - if: github.job == 'test' && always()
         uses: actions/upload-artifact@v4
         with: { name: "test-output-${{ matrix.os }}", path: out }

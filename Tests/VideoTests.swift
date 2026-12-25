@@ -378,7 +378,7 @@ final class VideoTests: XCTestCase {
         let web = WebInfo(source: "Тест", stream: "https://a.b/c.mp4")
         let v = Video(title: "a", published: "2020-01-02", web: web, variants: [VideoVariant(height: 0, label: "", url: "https://a.b/c.mp4", download: "https://a.b/c.mp4")])
         XCTAssertEqual(WebVideo.ticket(v, limit: 0)?.web?.published, "2020-01-02", "дата сохраняется при скачивании")
-        XCTAssertTrue(Video(title: "a").dateText.hasPrefix("Добавлено "))
+        XCTAssertTrue(Video(title: "a", file: "a.mp4").dateText.hasPrefix("Добавлено "))
         XCTAssertEqual(WebVideoItem(source: "archive", key: "a", title: "a", year: "1925").dateText, "1925 год")
     }
 
