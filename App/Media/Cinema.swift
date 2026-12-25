@@ -182,7 +182,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
             guard let link = URL(string: variant?.url ?? video.web?.stream ?? "") else { fail("Неверный адрес видео."); return }
             media = VLCMedia(url: link)
             media.addOption(":network-caching=\(Int(prefs.buffer * 1000))")
-            media.addOption(":http-user-agent=Tembr/2.7")
+            media.addOption(":http-user-agent=Tembr/2.8")
             if variant?.isAdaptive == true, prefs.quality > 0 { media.addOption(":adaptive-maxheight=\(prefs.quality)") }
         } else {
             guard let file = library.url(video) else { fail("Файл «\(video.title)» не найден. Возможно, его переместили или удалили."); return }
@@ -450,6 +450,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         guard let video, heard, time > 0 else { return }
         lastSaved = Date()
         library.note(video, position: time, duration: duration)
+        Taste.shared.watched(video.id, position: time, duration: duration)
     }
 
     // MARK: Фон

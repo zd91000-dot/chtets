@@ -93,6 +93,9 @@ struct VideoPrefs: Codable, Equatable {
     var buffer = 3.0
     var sort = "added"
     var source = ""
+    var category = "films"
+    var webSort = "popular"
+    var webLanguage = "ru"
 
     /// Настройки, для которых движок нужно запустить заново.
     var engine: String { "\(subtitleSize)|\(subtitleEncoding)|\(audioLanguage)|\(hardware)" }

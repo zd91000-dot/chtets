@@ -275,6 +275,91 @@ final class VideoTests: XCTestCase {
         XCTAssertNil(WebVideo.ticket(live[0], limit: 1080), "поток целиком не скачать")
     }
 
+    private func item(_ key: String, _ category: String, author: String = "", tags: [String] = [], title: String = "x") -> WebVideoItem {
+        WebVideoItem(source: "peertube", key: key, title: title, author: author, category: category, tags: tags)
+    }
+
+    func testTasteLearns() {
+        var m = TasteModel()
+        XCTAssertEqual(Set(m.categories { 0 }).count, 4)
+        let id = UUID()
+        m.opened(item("1", "science", author: "Лаборатория", tags: ["Физика"]), videos: [id])
+        let start = m.weight("science")
+        XCTAssertGreaterThan(start, 0)
+        XCTAssertFalse(m.watched(id, position: 10, duration: 600))
+        XCTAssertTrue(m.watched(id, position: 70, duration: 600))
+        XCTAssertFalse(m.watched(id, position: 80, duration: 600), "ступень считается один раз")
+        XCTAssertTrue(m.watched(id, position: 500, duration: 600))
+        XCTAssertGreaterThan(m.weight("science"), start)
+        XCTAssertEqual(m.categories { 0 }.first, "science")
+        XCTAssertEqual(m.top("t:", 1), ["физика"])
+        // Просмотренное не повторяется, знакомая тема выше незнакомой, причина понятна.
+        let list = m.pick([item("1", "science"), item("2", "sport"), item("3", "science", author: "Лаборатория")], count: 5)
+        XCTAssertEqual(list.map(\.key), ["3", "2"])
+        XCTAssertEqual(m.score(list[0]).reason, .author("Лаборатория"))
+        XCTAssertEqual(m.score(list[1]).reason, .fresh)
+        m.block("Лаборатория")
+        XCTAssertEqual(m.pick(list, count: 5).map(\.key), ["2"])
+        for _ in 0..<5 { m.less(item("9", "sport")) }
+        for _ in 0..<20 { XCTAssertFalse(m.categories { Double.random(in: 0..<1) }.contains("sport")) }
+        let before = m.weight("science")
+        m.age(to: Date().addingTimeInterval(30 * 86400))
+        XCTAssertLessThan(m.weight("science"), before)
+        m.learns = false
+        let off = m.scores
+        m.opened(item("7", "music"), videos: [UUID()])
+        XCTAssertEqual(m.scores, off)
+    }
+
+    /// Одна любимая тема не занимает всю ленту.
+    func testFeedIsVaried() {
+        var m = TasteModel()
+        m.chosen = ["science"]
+        let found = (0..<20).map { item("s\($0)", "science", author: "А\($0)") } + (0..<5).map { item("m\($0)", "music", author: "Б\($0)") }
+        let list = m.pick(found, count: 10)
+        XCTAssertEqual(list.first?.category, "science")
+        XCTAssertTrue(list.contains { $0.category == "music" })
+        XCTAssertGreaterThan(list.filter { $0.category == "science" }.count, 4)
+    }
+
+    func testCategoryQueries() throws {
+        XCTAssertEqual(Set(VideoCategory.all.map(\.id)).count, VideoCategory.all.count)
+        for c in VideoCategory.all { XCTAssertEqual([c.tube > 0, !c.archive.isEmpty, !c.nasa.isEmpty].filter { $0 }.count, 1, c.id) }
+        let q = WebVideo.tubeQuery(15, .new, "ru")
+        XCTAssertTrue(q.contains { $0 == ("sort", "-publishedAt") } && q.contains { $0 == ("languageOneOf[]", "ru") })
+        XCTAssertEqual(q.filter { $0.0 == "licenceOneOf[]" }.count, 7)
+        let data = Data(#"{"response":{"docs":[{"identifier":"a","subject":"Noir; Crime"},{"identifier":"b","subject":["Space"]}]}}"#.utf8)
+        XCTAssertEqual(WebVideo.subjects(data), ["a": ["Noir", "Crime"], "b": ["Space"]])
+    }
+
+    /// Настоящие каталоги: каждая категория, порядок и лента.
+    func testLiveCategoriesAndFeed() async throws {
+        executionTimeAllowance = 400
+        var report: [String] = [], empty: [String] = []
+        for c in VideoCategory.all {
+            let n = (try? await WebVideo.shelf(c.id, page: 0))?.count ?? -1
+            report.append("\(c.id) \(n)")
+            if n == 0 { empty.append(c.id) }
+        }
+        for s in [VideoSort.new, .long, .short] { report.append("\(s.rawValue) \((try? await WebVideo.shelf("science", sort: s, language: "ru", page: 0))?.count ?? -1)") }
+        for s in [VideoSort.new, .old, .title] { report.append("\(s.rawValue) \((try? await WebVideo.shelf("films", sort: s, page: 0))?.first?.year ?? "-")") }
+        let taste = Taste()
+        let saved = taste.model
+        defer { taste.model = saved }
+        taste.model = TasteModel(chosen: ["space", "cartoons"])
+        let feed = VideoFeed(taste: taste)
+        await feed.refresh(language: "ru")
+        let first = feed.cards.count
+        await feed.more(language: "ru")
+        report.append("лента \(first), дальше \(feed.cards.count)")
+        print("WEB категории " + report.joined(separator: "; "))
+        XCTAssertEqual(empty, [])
+        try XCTSkipIf(first == 0 && feed.error != nil, "Каталоги недоступны со сборочной машины")
+        XCTAssertGreaterThan(first, 5)
+        XCTAssertGreaterThan(feed.cards.count, first)
+        XCTAssertEqual(Set(feed.cards.map(\.id)).count, feed.cards.count)
+    }
+
     /// Настоящие каталоги: поиск и просмотр первых найденных видео.
     func testLiveVideoCatalogs() async throws {
         executionTimeAllowance = 540
@@ -299,10 +384,6 @@ final class VideoTests: XCTestCase {
             } catch { report.append("\(s.title): \(error.localizedDescription)") }
         }
         cinema.close()
-        for id in WebVideo.shelves.map(\.id) {
-            let n = (try? await WebVideo.shelf(id, page: 0))?.count ?? -1
-            report.append("\(id) \(n)")
-        }
         print("WEB видео " + report.joined(separator: "; "))
         try XCTSkipIf(tried == 0, "Каталоги недоступны со сборочной машины")
         XCTAssertGreaterThanOrEqual(played * 2, tried)

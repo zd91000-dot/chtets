@@ -22,6 +22,7 @@ struct VideoView: View {
     @EnvironmentObject private var cinema: Cinema
     @EnvironmentObject private var router: Router
     @StateObject private var web = VideoSearch()
+    @StateObject private var feed = VideoFeed()
     @State private var section = 0
     @State private var query = ""
     @State private var picking = false
@@ -32,7 +33,7 @@ struct VideoView: View {
     @State private var loadingPhotos = false
     @State private var settings = false
 
-    private var hint: String { section == 3 ? "Фильм, тема или ссылка" : "Название видео" }
+    private var hint: String { section > 2 ? "Фильм, тема или ссылка" : "Название видео" }
 
     private var sorted: [Video] {
         let list = query.isEmpty ? videos.videos : videos.videos.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.author.localizedCaseInsensitiveContains(query) }
@@ -48,7 +49,7 @@ struct VideoView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Раздел", selection: $section) {
-                    Text("Мои").tag(0); Text("Избранное").tag(1); Text("Недавние").tag(2); Text("Онлайн").tag(3)
+                    Text("Мои").tag(0); Text("Лента").tag(4); Text("Онлайн").tag(3); Text("Избранное").tag(1); Text("Недавние").tag(2)
                 }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                 progress
@@ -94,6 +95,7 @@ struct VideoView: View {
         case 1: list(sorted.filter(\.favorite), "Нажмите «…» рядом с видео и выберите «В избранное».")
         case 2: recents
         case 3: WebVideoView(query: $query, search: web)
+        case 4: if query.isEmpty { VideoFeedView(feed: feed) } else { WebVideoView(query: $query, search: web) }
         default: if videos.videos.isEmpty { empty } else { list(sorted, "Ничего не найдено.") }
         }
     }
@@ -179,6 +181,7 @@ struct VideoView: View {
     private func demo() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-videoWeb") { section = 3 }
+        if args.contains("-videoFeed") { section = 4 }
         if let i = args.firstIndex(of: "-videoPlay"), args.indices.contains(i + 1), !router.cinema, videos.importing == nil {
             let file = URL(fileURLWithPath: args[i + 1])
             Task {

@@ -13,7 +13,7 @@ final class VideoSearch: ObservableObject {
     private var page = 0
     private var done = ""
 
-    struct Request: Equatable { var query: String; var source: String; var shelf: String; var attempt = 0 }
+    struct Request: Equatable { var query: String; var source: String; var shelf: String; var sort = "popular"; var language = ""; var attempt = 0 }
 
     init() { history = Stored.load("videoHistory", fallback: ["q": [String]()])["q"] ?? [] }
 
@@ -27,7 +27,7 @@ final class VideoSearch: ObservableObject {
 
     func run(_ r: Request) async {
         let q = r.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = "\(q)|\(q.isEmpty ? r.shelf : r.source)|\(r.attempt)"
+        let key = "\(q)|\(q.isEmpty ? "\(r.shelf)|\(r.sort)|\(r.language)" : r.source)|\(r.attempt)"
         if key == done { return }
         done = ""
         loading = true
@@ -46,7 +46,7 @@ final class VideoSearch: ObservableObject {
             return
         }
         await load(r, q)
-        if !Task.isCancelled { done = key; if !q.isEmpty, !items.isEmpty { remember(q) } }
+        if !Task.isCancelled { done = key; if !q.isEmpty, !items.isEmpty { remember(q); Taste.shared.searched(q) } }
     }
 
     func more(_ r: Request) async {
@@ -60,7 +60,7 @@ final class VideoSearch: ObservableObject {
         failed = []
         let p = page, before = items.count
         if q.isEmpty {
-            do { append(try await WebVideo.shelf(r.shelf, page: p)) } catch {
+            do { append(try await WebVideo.shelf(r.shelf, sort: VideoSort(rawValue: r.sort) ?? .popular, language: r.language, page: p)) } catch {
                 if Task.isCancelled { return }
                 self.error = "Каталог не ответил. Проверьте интернет."
             }
@@ -92,13 +92,14 @@ struct WebVideoView: View {
     @ObservedObject var search: VideoSearch
     @EnvironmentObject private var cinema: Cinema
     @EnvironmentObject private var videos: VideoLibrary
-    @State private var shelf = "films"
     @State private var attempt = 0
     @State private var opened: WebVideoItem?
     @State private var showDownloads = false
 
     private var isEmptyQuery: Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var request: VideoSearch.Request { .init(query: query, source: cinema.prefs.source, shelf: shelf, attempt: attempt) }
+    private var request: VideoSearch.Request { .init(query: query, source: cinema.prefs.source, shelf: category.id, sort: sort.rawValue, language: category.tube > 0 ? cinema.prefs.webLanguage : "", attempt: attempt) }
+    private var category: VideoCategory { VideoCategory.find(cinema.prefs.category) ?? VideoCategory.all[0] }
+    private var sort: VideoSort { VideoSort(rawValue: cinema.prefs.webSort).flatMap { category.sorts.contains($0) ? $0 : nil } ?? .popular }
 
     var body: some View {
         List {
@@ -134,8 +135,31 @@ struct WebVideoView: View {
             }
             .listRowSeparator(.hidden)
         }
-        chips(WebVideo.shelves.map { ($0.id, $0.title) }, selected: shelf) { shelf = $0 }.listRowSeparator(.hidden)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Категории").font(.headline)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHGrid(rows: [GridItem(.fixed(38)), GridItem(.fixed(38)), GridItem(.fixed(38))], spacing: 8) {
+                    ForEach(VideoCategory.all) { c in CategoryChip(category: c, on: c.id == category.id) { cinema.prefs.category = c.id } }
+                }
+            }
+            .frame(height: 130)
+            HStack {
+                Text(category.title).font(.headline).lineLimit(1)
+                Spacer()
+                if category.tube > 0 {
+                    Menu {
+                        Picker("Язык", selection: $cinema.prefs.webLanguage) { Text("На русском").tag("ru"); Text("На любом языке").tag("") }
+                    } label: { Label(cinema.prefs.webLanguage == "ru" ? "Русский" : "Все языки", systemImage: "globe").font(.subheadline) }
+                }
+                Menu {
+                    Picker("Порядок", selection: Binding(get: { sort.rawValue }, set: { cinema.prefs.webSort = $0 })) { ForEach(category.sorts) { Text($0.name).tag($0.rawValue) } }
+                } label: { Label(sort.name, systemImage: "arrow.up.arrow.down").font(.subheadline) }
+            }
+        }
+        .listRowSeparator(.hidden)
     }
+
+    private var isRussianShelf: Bool { isEmptyQuery && category.tube > 0 && cinema.prefs.webLanguage == "ru" }
 
     @ViewBuilder private var footer: some View {
         if search.loading { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden) }
@@ -145,10 +169,13 @@ struct WebVideoView: View {
                 Button("Повторить") { attempt += 1 }.buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity).listRowSeparator(.hidden)
+        } else if search.items.isEmpty && search.direct.isEmpty && isRussianShelf {
+            Button("На русском здесь пусто. Показать на всех языках") { cinema.prefs.webLanguage = "" }.listRowSeparator(.hidden)
         } else if search.items.isEmpty && search.direct.isEmpty {
             Text("Ничего не найдено. Здесь ищутся видео, открытые для всех. Старые фильмы лучше искать латиницей, например «Chaplin».").foregroundStyle(.secondary).listRowSeparator(.hidden)
         } else {
             if search.canLoadMore { Button("Показать ещё") { Task { await search.more(request) } }.frame(maxWidth: .infinity).listRowSeparator(.hidden) }
+            else if isRussianShelf { Button("Показать на всех языках") { cinema.prefs.webLanguage = "" }.frame(maxWidth: .infinity).listRowSeparator(.hidden) }
             if !search.failed.isEmpty {
                 HStack {
                     Text("Не ответили: " + search.failed.map(\.title).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
@@ -188,6 +215,20 @@ struct WebVideoView: View {
                 }
             }
         }
+    }
+}
+
+struct CategoryChip: View {
+    let category: VideoCategory
+    let on: Bool
+    let tap: () -> Void
+    var body: some View {
+        Button(action: tap) {
+            Label(category.title, systemImage: category.icon).font(.subheadline).lineLimit(1).padding(.horizontal, 12).frame(height: 36)
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .background(on ? Color.accentColor : Color(.secondarySystemFill), in: Capsule())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -238,7 +279,10 @@ struct WebVideoPage: View {
         .task(id: attempt) {
             guard found.isEmpty else { return }
             error = nil
-            do { found = try await WebVideo.open(item) } catch {
+            do {
+                found = try await WebVideo.open(item)
+                Taste.shared.model.opened(item, videos: found.map(\.id))
+            } catch {
                 if Task.isCancelled { return }
                 self.error = (error as? WebError)?.errorDescription ?? "Видео не открылось. Проверьте интернет или попробуйте позже."
             }

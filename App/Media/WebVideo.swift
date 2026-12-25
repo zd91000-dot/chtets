@@ -23,18 +23,15 @@ struct WebVideoItem: Codable, Identifiable, Equatable, Hashable {
     var cover = ""
     var page = ""
     var about = ""
+    var category = ""
+    var tags: [String] = []
+    var views = 0
+    var published = ""
     var id: String { source + ":" + key }
 }
 
 /// Открытые видеокаталоги. Наружу уходит только текст поиска.
 enum WebVideo {
-    struct Shelf: Identifiable, Equatable { let id: String, title: String }
-    static let shelves: [Shelf] = [
-        .init(id: "films", title: "Классика кино"), .init(id: "ru", title: "На русском"), .init(id: "cartoons", title: "Мультфильмы"),
-        .init(id: "silent", title: "Немое кино"), .init(id: "space", title: "Космос"), .init(id: "science", title: "Наука"),
-        .init(id: "learn", title: "Обучение"), .init(id: "retro", title: "Ретро-хроника")
-    ]
-
     static func search(_ source: VideoSource, _ text: String, page: Int) async throws -> [WebVideoItem] {
         switch source {
         case .peertube: return try await sepia([("search", text), ("sort", "-match")], page: page)
@@ -48,17 +45,27 @@ enum WebVideo {
         }
     }
 
-    static func shelf(_ id: String, page: Int) async throws -> [WebVideoItem] {
-        switch id {
-        case "ru": return try await sepia([("languageOneOf[]", "ru"), ("sort", "-views")], page: page)
-        case "science": return try await sepia([("categoryOneOf[]", "15"), ("languageOneOf[]", "ru"), ("sort", "-views")], page: page)
-        case "learn": return try await sepia([("categoryOneOf[]", "13"), ("languageOneOf[]", "ru"), ("sort", "-views")], page: page)
-        case "space": return try await search(.nasa, "space station earth", page: page)
-        case "cartoons": return try await archive("collection:(animationandcartoons OR classic_cartoons)", page: page)
-        case "silent": return try await archive("collection:silent_films", page: page)
-        case "retro": return try await archive("collection:prelinger", page: page)
-        default: return try await archive("collection:feature_films AND -title:(sex OR nude OR erotic)", page: page)
-        }
+    static func shelf(_ id: String, sort: VideoSort = .popular, language: String = "", page: Int) async throws -> [WebVideoItem] {
+        guard let c = VideoCategory.find(id) else { return [] }
+        let order = c.sorts.contains(sort) ? sort : .popular
+        var list: [WebVideoItem]
+        if c.tube > 0 { list = try await sepia(tubeQuery(c.tube, order, language), page: page) }
+        else if !c.nasa.isEmpty {
+            var q = [("q", c.nasa), ("media_type", "video"), ("page_size", "30"), ("page", String(page + 1))]
+            if order == .new { q.append(("year_start", String(Calendar.current.component(.year, from: Date()) - 2))) }
+            list = try nasa(await WebMusic.get(WebMusic.url("https://images-api.nasa.gov/search", q)))
+            if order == .new { list.sort { $0.published > $1.published } }
+        } else { list = try await archive(c.archive, sort: order, page: page) }
+        for i in list.indices { list[i].category = id }
+        return list
+    }
+
+    /// Только видео с открытой лицензией: без этого в популярное попадают чужие фильмы и клипы.
+    static func tubeQuery(_ category: Int, _ sort: VideoSort, _ language: String) -> [(String, String)] {
+        var q = [("categoryOneOf[]", String(category)), ("sort", sort.tube)]
+        for n in 1...7 { q.append(("licenceOneOf[]", String(n))) }
+        if !language.isEmpty { q.append(("languageOneOf[]", language)) }
+        return q
     }
 
     // MARK: PeerTube
@@ -73,13 +80,17 @@ enum WebVideo {
         struct Person: Decodable { let displayName: String?, host: String? }
         let uuid: String, name: String?, duration: Double?, url: String?, thumbnailUrl: String?, isLive: Bool?, nsfw: Bool?
         let channel: Person?, account: Person?, description: String?
+        struct Kind: Decodable { let id: Int? }
+        let category: Kind?, tags: [String]?, views: Int?, publishedAt: String?
     }
     static func peertube(_ data: Data) throws -> [WebVideoItem] {
         try JSONDecoder().decode(TubeList.self, from: data).data.compactMap { v in
             guard v.isLive != true, v.nsfw != true, let page = v.url, let host = URL(string: page)?.host else { return nil }
             return WebVideoItem(source: VideoSource.peertube.rawValue, key: host + "/" + v.uuid, title: v.name ?? "Без названия",
                                 author: v.channel?.displayName ?? v.account?.displayName ?? host, duration: v.duration ?? 0,
-                                cover: v.thumbnailUrl ?? "", page: page, about: WebMusic.plain(v.description ?? ""))
+                                cover: v.thumbnailUrl ?? "", page: page, about: WebMusic.plain(v.description ?? ""),
+                                category: VideoCategory.all.first { $0.tube > 0 && $0.tube == v.category?.id }?.id ?? "",
+                                tags: v.tags ?? [], views: v.views ?? 0, published: v.publishedAt ?? "")
         }
     }
 
@@ -120,16 +131,30 @@ enum WebVideo {
     /// Только разделы, которые отбирают хранители Архива, и только старое кино. В общих загрузках попадаются современные фильмы с выдуманной лицензией.
     static let archiveShelves = "feature_films OR animationandcartoons OR classic_cartoons OR silent_films OR short_films OR prelinger"
 
-    static func archiveURL(_ query: String, page: Int) -> URL {
+    static func archiveURL(_ query: String, sort: VideoSort = .popular, page: Int) -> URL {
         WebMusic.url("https://archive.org/advancedsearch.php", [
             ("q", query + " AND mediatype:movies AND collection:(\(archiveShelves)) AND (year:[1890 TO 1965] OR collection:prelinger) AND -access-restricted-item:true AND -collection:stream_only"),
-            ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"), ("fl[]", "year"),
-            ("rows", "24"), ("page", String(page + 1)), ("sort[]", "downloads desc"), ("output", "json")])
+            ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"), ("fl[]", "year"), ("fl[]", "subject"),
+            ("rows", "24"), ("page", String(page + 1)), ("sort[]", sort.archive), ("output", "json")])
     }
-    private static func archive(_ query: String, page: Int) async throws -> [WebVideoItem] {
-        try WebMusic.archive(await WebMusic.get(archiveURL(query, page: page))).map { a in
-            WebVideoItem(source: VideoSource.archive.rawValue, key: a.id, title: a.title, author: a.artist, year: a.year, cover: a.cover, page: a.page)
+    private static func archive(_ query: String, sort: VideoSort = .popular, page: Int) async throws -> [WebVideoItem] {
+        let data = try await WebMusic.get(archiveURL(query, sort: sort, page: page))
+        let topics = subjects(data)
+        return try WebMusic.archive(data).map { a in
+            WebVideoItem(source: VideoSource.archive.rawValue, key: a.id, title: a.title, author: a.artist, year: a.year, cover: a.cover, page: a.page, tags: topics[a.id] ?? [])
         }
+    }
+
+    /// Темы записей Архива: приходят списком или одной строкой через точку с запятой.
+    static func subjects(_ data: Data) -> [String: [String]] {
+        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let docs = (root?["response"] as? [String: Any])?["docs"] as? [[String: Any]] ?? []
+        var out: [String: [String]] = [:]
+        for d in docs {
+            let raw = d["subject"] as? [String] ?? (d["subject"] as? String).map { $0.components(separatedBy: ";") } ?? []
+            out[WebMusic.text(d["identifier"])] = raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        return out
     }
 
     static func archiveItem(_ data: Data, id: String) throws -> [Video] {
@@ -196,7 +221,8 @@ enum WebVideo {
             let cover = links.first { $0.contains("~medium") || $0.contains("~small") } ?? links.first ?? ""
             let year = String(((d["date_created"] as? String) ?? "").prefix(4))
             return WebVideoItem(source: VideoSource.nasa.rawValue, key: id, title: d["title"] as? String ?? id, author: "NASA", year: year,
-                                cover: clean(cover), page: "https://images.nasa.gov/details/" + escape(id), about: d["description"] as? String ?? "")
+                                cover: clean(cover), page: "https://images.nasa.gov/details/" + escape(id), about: d["description"] as? String ?? "", category: "space",
+                                tags: d["keywords"] as? [String] ?? [], published: d["date_created"] as? String ?? "")
         }
     }
 

@@ -36,7 +36,10 @@ final class VideoLibrary: ObservableObject {
         downloads = Downloads(
             sessionID: "app.chtets.reader.video", background: background, known: Self.extensions,
             has: { [weak self] id in self?.video(id).map { !$0.isOnline } ?? false },
-            save: { [weak self] file, ticket in _ = try await self?.importOne(file, copy: true, ticket: ticket) })
+            save: { [weak self] file, ticket in
+                _ = try await self?.importOne(file, copy: true, ticket: ticket)
+                Taste.shared.model.like(ticket.id, 3)
+            })
     }
 
     func video(_ id: UUID) -> Video? { videos.first { $0.id == id } }
@@ -77,6 +80,7 @@ final class VideoLibrary: ObservableObject {
     func toggleFavorite(_ v: Video) {
         addOnline(v)
         edit(v.id) { $0.favorite.toggle() }
+        Taste.shared.model.like(v.id, video(v.id)?.favorite == true ? 4 : -4)
     }
     func setWatched(_ id: UUID, _ on: Bool) { edit(id) { $0.watched = on; $0.position = 0 } }
 
