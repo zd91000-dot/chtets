@@ -55,7 +55,13 @@ struct BookVoiceApp: App {
                 .environmentObject(ear)
                 .tint(.indigo)
                 .onOpenURL { url in
-                    if VideoLibrary.isVideo(url) { router.tab = 3; videos.importFiles([url]) }
+                    if url.pathExtension.lowercased() == "json" {
+                        router.tab = 0
+                        do {
+                            let v = try MyVoices.add(url)
+                            library.message = "Голос «\(v.name)» добавлен. Выберите его внизу экрана чтения, раздел «Свой голос»."
+                        } catch { library.message = error.localizedDescription }
+                    } else if VideoLibrary.isVideo(url) { router.tab = 3; videos.importFiles([url]) }
                     else if MusicLibrary.isAudio(url) { router.tab = 1; music.importFiles([url]) } else { router.tab = 0; library.importFiles([url]) }
                 }
         }

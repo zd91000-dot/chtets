@@ -324,6 +324,40 @@ final class SpeechTests: XCTestCase {
         }
     }
 
+    /// Свой голос: файл Supertonic разбирается, сохраняется и звучит.
+    func testMyVoice() async throws {
+        let old = MyVoices.folder
+        MyVoices.folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { MyVoices.folder = old }
+        // Числа берём из первого голоса приложения.
+        let bin = try Data(contentsOf: XCTUnwrap(VoiceCatalog.modelFolder("st5")).appendingPathComponent("voice.bin"))
+        let head = bin.prefix(48).withUnsafeBytes { p in (0..<6).map { Int(p.loadUnaligned(fromByteOffset: $0 * 8, as: Int64.self)) } }
+        XCTAssertEqual([head[1], head[2], head[4], head[5]], [50, 256, 8, 16])
+        func floats(_ at: Int, _ n: Int) -> [Float] { bin.withUnsafeBytes { p in (0..<n).map { p.loadUnaligned(fromByteOffset: at + $0 * 4, as: Float.self) } } }
+        let ttl = floats(48 + 5 * 12800 * 4, 12800), dp = floats(48 + head[0] * 12800 * 4 + 5 * 128 * 4, 128)
+        func nested(_ x: [Float], _ w: Int) -> [[[Double]]] { [stride(from: 0, to: x.count, by: w).map { x[$0..<$0 + w].map(Double.init) }] }
+        let json = try JSONSerialization.data(withJSONObject: ["name": "Проба", "style_ttl": ["data": nested(ttl, 256)], "style_dp": ["data": nested(dp, 16)]])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID().uuidString).json")
+        try json.write(to: url)
+        let v = try MyVoices.add(url)
+        XCTAssertEqual(v.name, "Проба")
+        XCTAssertEqual(v.ttl, ttl)
+        XCTAssertEqual(try MyVoices.add(url).id, v.id, "Повторно не добавляется")
+        XCTAssertEqual(MyVoices.all().count, 1)
+        XCTAssertEqual(MyVoices.binary(v).count, 48 + 12928 * 4)
+        XCTAssertEqual(VoiceCatalog.name("neural:" + v.key), "Проба")
+        XCTAssertTrue(VoiceCatalog.exists("neural:" + v.key))
+        for key in [v.key, "st0", v.key] {
+            let made = await NeuralTTS.shared.synthesize("Добрый вечер, это проверка голоса.", voice: key, speed: 1, pause: 0)
+            let b = try XCTUnwrap(made, key)
+            XCTAssertTrue((1...6).contains(Double(b.frameLength) / b.format.sampleRate), key)
+        }
+        MyVoices.delete(v)
+        XCTAssertFalse(VoiceCatalog.exists("neural:" + v.key))
+        XCTAssertThrowsError(try MyVoices.parse(Data("{}".utf8), fallback: ""))
+        XCTAssertThrowsError(try MyVoices.parse(Data(#"{"style_ttl":{"data":[1]},"style_dp":{"data":[1]}}"#.utf8), fallback: ""))
+    }
+
     func testSlowSpeechIsLonger() async throws {
         func length(_ speed: Double) async -> Double {
             let b = await NeuralTTS.shared.synthesize("Старый дом стоял на самом краю деревни.", voice: "st5", speed: speed, pause: 0)

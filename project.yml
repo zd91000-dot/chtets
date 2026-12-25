@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "2.11"
-    CURRENT_PROJECT_VERSION: "15"
+    MARKETING_VERSION: "2.12"
+    CURRENT_PROJECT_VERSION: "16"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   BookVoice:
@@ -72,6 +72,7 @@ targets:
               - public.rtf
               - public.plain-text
               - public.html
+              - public.json
               - public.zip-archive
               - public.audio
               - public.movie

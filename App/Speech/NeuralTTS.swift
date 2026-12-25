@@ -39,8 +39,8 @@ final class NeuralTTS: @unchecked Sendable {
     }
 
     private func load(_ key: String) -> Bool {
-        let live = VoiceCatalog.liveNumber(key) != nil
-        let name = live ? "supertonic" : key
+        let live = VoiceCatalog.isLive(key)
+        let name = live && !MyVoices.isMine(key) ? "supertonic" : key
         if loaded == name, handle != nil { return true }
         release()
         guard let model = VoiceCatalog.modelFolder(key), let root = VoiceCatalog.folder else { return false }
@@ -61,7 +61,12 @@ final class NeuralTTS: @unchecked Sendable {
             config.model.supertonic.vocoder = file("vocoder.int8.onnx")
             config.model.supertonic.tts_json = file("tts.json")
             config.model.supertonic.unicode_indexer = file("unicode_indexer.bin")
-            config.model.supertonic.voice_style = file("voice.bin")
+            if MyVoices.isMine(key) {
+                guard let own = MyVoices.model(key) else { return false }
+                config.model.supertonic.voice_style = c(own.path)
+            } else {
+                config.model.supertonic.voice_style = file("voice.bin")
+            }
         } else {
             guard let onnx = VoicePack.model(key, in: model) else { return false }
             config.model.vits.model = c(onnx.path)

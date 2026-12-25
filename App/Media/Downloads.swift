@@ -44,7 +44,7 @@ final class Downloads: NSObject, ObservableObject {
         let c = background ? URLSessionConfiguration.background(withIdentifier: sessionID) : .default
         c.httpMaximumConnectionsPerHost = 2
         c.timeoutIntervalForRequest = 60
-        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.11"]
+        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.12"]
         if background { c.sessionSendsLaunchEvents = true }
         session = URLSession(configuration: c, delegate: self, delegateQueue: .main)
         // Загрузки, начатые до перезапуска приложения, снова появляются в списке.

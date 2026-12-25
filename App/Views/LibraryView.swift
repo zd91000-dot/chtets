@@ -91,7 +91,7 @@ struct LibraryView: View {
             case .edit(let b): EditView(book: b)
             }
         }
-        .alert("Импорт", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
+        .alert("Библиотека", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
             Button("Понятно", role: .cancel) {}
         } message: { Text(library.message ?? "") }
         .confirmationDialog("Удалить книгу «\(toDelete?.title ?? "")»?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
@@ -229,7 +229,7 @@ struct LibraryView: View {
             .foregroundStyle(on ? Color.white : Color.primary)
             .padding(.horizontal, 14)
             .frame(height: 38)
-            .background(on ? Color.accentColor : Color(.secondarySystemBackground), in: Capsule())
+            .background(on ? Color.indigo : Color(.secondarySystemBackground), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -329,11 +329,11 @@ struct LibraryView: View {
             }
             .overlay(alignment: .topTrailing) {
                 if selecting {
-                    badge(picked.contains(b.id) ? "checkmark.circle.fill" : "circle", picked.contains(b.id) ? .accentColor : .black.opacity(0.35), small)
+                    badge(picked.contains(b.id) ? "checkmark.circle.fill" : "circle", picked.contains(b.id) ? .indigo : .black.opacity(0.35), small)
                 } else if shelf == .done { badge("checkmark.circle.fill", .green, small) }
                 else if shelf == .later { badge("clock.fill", .orange, small) }
             }
-            .overlay(alignment: .topLeading) { if b.isFavorite, !small { badge("heart.fill", .pink, small) } }
+            .overlay(alignment: .topLeading) { if b.isFavorite, !small { badge("heart.circle.fill", .pink, small) } }
             .opacity(selecting && !picked.contains(b.id) ? 0.7 : 1)
     }
 

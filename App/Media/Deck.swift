@@ -218,7 +218,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
                 media = VLCMedia(url: url)
                 media.addOption(":network-caching=3000")
                 // Викисклад ограничивает безымянные плееры, поэтому представляемся своим именем.
-                media.addOption(":http-user-agent=Tembr/2.11")
+                media.addOption(":http-user-agent=Tembr/2.12")
             } else {
                 let url = music.url(t)
                 guard FileManager.default.fileExists(atPath: url.path) else { fail("Файл «\(t.title)» не найден."); return }
@@ -238,7 +238,7 @@ final class Deck: NSObject, ObservableObject, AudioSource {
         case .track(let chosen):
             let t = music.track(chosen.id) ?? chosen
             let link: URL? = !t.isOnline ? music.url(t) : WebMusic.needsWholeFile(t) ? WebMusic.cacheFile(t) : URL(string: t.web?.stream ?? "")
-            listening = link.map { Listening(url: $0, isWeb: !$0.isFileURL, options: $0.isFileURL ? [] : [":network-caching=3000", ":http-user-agent=Tembr/2.11"]) }
+            listening = link.map { Listening(url: $0, isWeb: !$0.isFileURL, options: $0.isFileURL ? [] : [":network-caching=3000", ":http-user-agent=Tembr/2.12"]) }
         }
         do {
             let session = AVAudioSession.sharedInstance()

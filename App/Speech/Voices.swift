@@ -59,6 +59,8 @@ enum VoiceCatalog {
 
     static func liveNumber(_ key: String) -> Int32? { key.hasPrefix("st") ? Int32(key.dropFirst(2)) : nil }
 
+    static func isLive(_ key: String) -> Bool { liveNumber(key) != nil || MyVoices.isMine(key) }
+
     static func proNumber(_ key: String) -> Int? { key.hasPrefix("pro") ? Int(key.dropFirst(3)) : nil }
 
     static func modelFolder(_ key: String) -> URL? {
@@ -66,7 +68,8 @@ enum VoiceCatalog {
             guard let f = folder?.appendingPathComponent("silero"), FileManager.default.fileExists(atPath: f.appendingPathComponent("vocoder.onnx").path) else { return nil }
             return f
         }
-        let isLive = liveNumber(key) != nil
+        if MyVoices.isMine(key), !MyVoices.exists(key) { return nil }
+        let isLive = isLive(key)
         guard let f = folder?.appendingPathComponent(isLive ? "supertonic" : key),
               FileManager.default.fileExists(atPath: f.appendingPathComponent(isLive ? "voice.bin" : "model.pack").path) else { return nil }
         return f
@@ -77,6 +80,14 @@ enum VoiceCatalog {
         return ((language == "ru" ? pro : []) + first + (language == "ru" ? fast : [])).filter { modelFolder($0.key) != nil }.map {
             VoiceOption(id: "neural:" + $0.key, name: $0.name, language: language,
                         detail: label($0.key) + $0.detail, kind: .neural, rank: 10)
+        }
+    }
+
+    /// Свои голоса пользователя. По умолчанию сами не выбираются.
+    static func mine(for language: String) -> [VoiceOption] {
+        guard liveLanguages.contains(language) else { return [] }
+        return MyVoices.all().map {
+            VoiceOption(id: "neural:" + $0.key, name: $0.name, language: language, detail: "Свой голос, хранится только на этом телефоне", kind: .neural, rank: 11)
         }
     }
 
@@ -110,6 +121,7 @@ enum VoiceCatalog {
     }
 
     static func name(_ id: String) -> String {
+        if let v = MyVoices.voice(String(id.dropFirst(7))), id.hasPrefix("neural:") { return v.name }
         if id.hasPrefix("neural:") { return (pro + live + expressive + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
         return AVSpeechSynthesisVoice(identifier: id)?.name ?? "Голос"
     }

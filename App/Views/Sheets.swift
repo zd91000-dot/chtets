@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AVFoundation
 
 private struct Done: ViewModifier {
@@ -182,17 +183,45 @@ struct VoicePicker: View {
     @StateObject private var preview = VoicePreview()
     @State private var all: [VoiceOption] = []
     @State private var showOthers = false
+    @State private var picking = false
+    @State private var failure: String?
+
+    private func reload() { all = VoiceCatalog.mine(for: language) + VoiceCatalog.neural(for: language) + VoiceCatalog.system() }
 
     var body: some View {
         Group {
             if embedded { list.navigationTitle("Голос").navigationBarTitleDisplayMode(.inline) }
             else { NavigationStack { list.sheetTitle("Голос") } }
         }
-        .onAppear { all = VoiceCatalog.neural(for: language) + VoiceCatalog.system() }
+        .onAppear(perform: reload)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            all = VoiceCatalog.neural(for: language) + VoiceCatalog.system()
+            reload()
         }
         .onDisappear { preview.stop() }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.json, .data]) { result in
+            do {
+                let v = try MyVoices.add(result.get())
+                reload()
+                choose("neural:" + v.key)
+            } catch { failure = error.localizedDescription }
+        }
+        .alert("Свой голос", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("Понятно", role: .cancel) {}
+        } message: { Text(failure ?? "") }
+    }
+
+    private func choose(_ id: String) {
+        preview.stop()
+        settings.prefs.voices[language] = id
+        player.reloadVoice()
+    }
+
+    /// Удаление голоса: чтение переходит на голос по умолчанию.
+    private func remove(_ v: VoiceOption) {
+        preview.stop()
+        if let mine = MyVoices.voice(String(v.id.dropFirst(7))) { MyVoices.delete(mine) }
+        reload()
+        player.reloadVoice()
     }
 
     private var list: some View {
@@ -201,6 +230,7 @@ struct VoicePicker: View {
                 if language == "ru" {
                     Section { StressToggle() } footer: { Text("Помогает дикторам, живым и быстрым голосам. Голоса iPhone ставят ударения сами.") }
                 }
+                section("Свой голос", all.filter { $0.detail.hasPrefix("Свой") }, selected)
                 section("Дикторы: лучшая русская речь, без интернета", all.filter { $0.detail.hasPrefix("Диктор") }, selected)
                 if language == "ru" { ExpressionFields() }
                 section("С выражением, работают без интернета", all.filter { $0.detail.hasPrefix("Выразительный") }, selected)
@@ -208,6 +238,9 @@ struct VoicePicker: View {
                 section("Быстрые голоса", all.filter { $0.detail.hasPrefix("Быстрый") }, selected)
                 section("Голоса iPhone", all.filter { $0.kind == .system && $0.language == language }, selected)
                 Section {
+                    if VoiceCatalog.liveLanguages.contains(language) {
+                        Button { picking = true } label: { Label("Добавить свой голос из файла", systemImage: "person.wave.2") }
+                    }
                     NavigationLink("Как добавить ещё голоса") { VoiceHelp() }
                     Toggle("Показать другие языки", isOn: $showOthers)
                 }
@@ -221,9 +254,7 @@ struct VoicePicker: View {
                 ForEach(list) { v in
                     HStack {
                         Button {
-                            preview.stop()
-                            settings.prefs.voices[language] = v.id
-                            player.reloadVoice()
+                            choose(v.id)
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -246,6 +277,9 @@ struct VoicePicker: View {
                         .accessibilityLabel("Прослушать голос \(v.name)")
                     }
                     .buttonStyle(.borderless)
+                    .swipeActions {
+                        if v.detail.hasPrefix("Свой") { Button("Удалить", role: .destructive) { remove(v) } }
+                    }
                 }
             }
         }
