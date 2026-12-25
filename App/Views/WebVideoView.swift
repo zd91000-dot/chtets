@@ -150,13 +150,13 @@ struct WebVideoView: View {
                 }
             }
             .frame(height: 130)
+            Text(category.title).font(.headline)
             HStack {
-                Text(category.title).font(.headline).lineLimit(1)
-                Spacer()
                 LanguageMenu()
+                Spacer()
                 Menu {
                     Picker("Порядок", selection: Binding(get: { sort.rawValue }, set: { cinema.prefs.webSort = $0 })) { ForEach(category.sorts) { Text($0.name).tag($0.rawValue) } }
-                } label: { Label(sort.name, systemImage: "arrow.up.arrow.down").font(.subheadline) }
+                } label: { Label(sort.name, systemImage: "arrow.up.arrow.down").font(.subheadline).lineLimit(1) }
             }
         }
         .listRowSeparator(.hidden)

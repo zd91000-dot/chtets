@@ -135,12 +135,12 @@ enum WebVideo {
 
     // MARK: Архив Интернета
 
-    /// Только разделы, которые отбирают хранители Архива, и только старое кино. В общих загрузках попадаются современные фильмы с выдуманной лицензией.
+    /// Только разделы, которые отбирают хранители Архива, и только старое кино. Сериалы целыми сезонами загружают без спроса. В общих загрузках попадаются современные фильмы с выдуманной лицензией.
     static let archiveShelves = "feature_films OR animationandcartoons OR classic_cartoons OR silent_films OR short_films OR prelinger"
 
     static func archiveURL(_ query: String, sort: VideoSort = .popular, page: Int) -> URL {
         WebMusic.url("https://archive.org/advancedsearch.php", [
-            ("q", query + " AND mediatype:movies AND collection:(\(archiveShelves)) AND (year:[1890 TO 1965] OR collection:prelinger) AND -access-restricted-item:true AND -collection:stream_only"),
+            ("q", query + " AND mediatype:movies AND collection:(\(archiveShelves)) AND (year:[1890 TO 1965] OR collection:prelinger) AND -access-restricted-item:true AND -collection:stream_only AND -title:season"),
             ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"), ("fl[]", "year"), ("fl[]", "subject"),
             ("rows", "24"), ("page", String(page + 1)), ("sort[]", sort.archive), ("output", "json")])
     }

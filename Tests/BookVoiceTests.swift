@@ -147,7 +147,7 @@ final class SpeechTests: XCTestCase {
         XCTAssertEqual(Stress.shared.apply("Лоскуто\u{301}во"), "Лоскуто\u{301}во")
     }
 
-    /// Ответы получены исходной программой Silero Stress.
+    /// Ответы получены исходной программой Silero Stress. «Аустерли́ца» исправлена вручную: там программа ошибалась, а словарь поправок прав.
     func testStressMatchesOriginal() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "stress", withExtension: "json"))
         let samples = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url))
