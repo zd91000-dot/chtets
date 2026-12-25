@@ -55,6 +55,9 @@ struct CinemaView: View {
     @State private var picking = false
     @State private var landscape = false
 
+    /// Для снимка экрана при автоматической сборке.
+    private static let pinned = ProcessInfo.processInfo.arguments.contains("-videoPlay")
+
     private enum Gesture { case seek, light, sound }
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -85,7 +88,7 @@ struct CinemaView: View {
         .preferredColorScheme(.dark)
         .onReceive(tick) { _ in
             let busy = settings || picking || dragging != nil || !cinema.isActive
-            if controls, !busy, Date().timeIntervalSince(touched) > 4 { withAnimation { controls = false } }
+            if controls, !busy, !Self.pinned, Date().timeIntervalSince(touched) > 4 { withAnimation { controls = false } }
         }
         .onAppear { if cinema.prefs.landscape { rotate(true) } }
         .onDisappear { cinema.close(); rotate(false) }

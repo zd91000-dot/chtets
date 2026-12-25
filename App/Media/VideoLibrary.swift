@@ -92,6 +92,11 @@ final class VideoLibrary: ObservableObject {
         if recent.count > 60 { recent.removeLast() }
         save()
     }
+    /// Размер кадра некоторых файлов становится известен только при просмотре.
+    func learn(_ id: UUID, size: CGSize) {
+        guard let v = video(id), v.width == 0 else { return }
+        edit(id) { $0.width = Int(size.width); $0.height = Int(size.height) }
+    }
     func position(_ v: Video) -> Double { video(v.id)?.position ?? recent.first { $0.id == v.id }?.position ?? 0 }
     func clearRecent() { recent = []; save() }
     func forget(_ id: UUID) { recent.removeAll { $0.id == id }; save() }
@@ -191,21 +196,40 @@ final class VideoLibrary: ObservableObject {
         return (all.filter(isVideo), all.filter { subtitleExtensions.contains($0.pathExtension.lowercased()) })
     }
 
-    private struct Info { var duration = 0.0, width = 0, height = 0, hasVideo = false, title = "" }
+    private struct Info { var duration = 0.0, width = 0, height = 0, hasVideo = false }
 
     private func inspect(_ url: URL) async -> Info {
         let media = VLCMedia(url: url)
         _ = media.parse(options: VLCMediaParsingOptions(rawValue: 0))
         for _ in 0..<100 where media.parsedStatus.rawValue == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        var info = Self.read(media, nil)
+        if info.hasVideo, info.width > 0 { return info }
+        // MPG, VOB и TS раскрывают дорожки только на ходу: запускаем файл без звука и без картинки.
+        let player = VLCMediaPlayer(options: ["--no-audio"])
+        let live = VLCMedia(url: url)
+        player.media = live
+        player.play()
+        for _ in 0..<50 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let now = Self.read(live, player)
+            if now.hasVideo { info = now.duration > 0 ? now : Info(duration: info.duration, width: now.width, height: now.height, hasVideo: true) }
+            if info.hasVideo, info.width > 0 { break }
+            if player.state == .error || player.state == .ended { break }
+        }
+        Retired.take(player)
+        return info
+    }
+
+    private static func read(_ media: VLCMedia, _ player: VLCMediaPlayer?) -> Info {
         var info = Info()
         info.duration = max(0, Double(media.length.intValue) / 1000)
-        info.title = (media.metaData.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         for t in media.tracksInformation.compactMap({ $0 as? [String: Any] })
         where t[VLCMediaTracksInformationType] as? String == VLCMediaTracksInformationTypeVideo {
             info.hasVideo = true
             info.width = (t[VLCMediaTracksInformationVideoWidth] as? NSNumber)?.intValue ?? 0
             info.height = (t[VLCMediaTracksInformationVideoHeight] as? NSNumber)?.intValue ?? 0
         }
+        if let size = player?.videoSize, info.width == 0, size.width > 0 { info.width = Int(size.width); info.height = Int(size.height) }
         return info
     }
 

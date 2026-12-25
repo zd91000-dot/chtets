@@ -10,6 +10,26 @@ struct MediaTrack: Identifiable, Equatable {
     let name: String
 }
 
+/// Отработавшие плееры. Движок при удалении ждёт свои потоки, а те могут ждать главный поток,
+/// поэтому последнюю ссылку отпускаем только в стороне от него: иначе приложение зависает.
+enum Retired {
+    private final class Box: @unchecked Sendable {
+        var player: VLCMediaPlayer?
+        init(_ p: VLCMediaPlayer) { player = p }
+    }
+    private static let queue = DispatchQueue(label: "app.chtets.retired", qos: .utility, attributes: .concurrent)
+
+    static func take(_ player: VLCMediaPlayer) {
+        player.stop()
+        let box = Box(player)
+        queue.asyncAfter(deadline: .now() + 0.5) { check(box, 0) }
+    }
+    private static func check(_ box: Box, _ n: Int) {
+        let stopped: Bool = box.player.map { !$0.isPlaying && $0.state == .stopped } ?? true
+        if stopped || n > 40 { box.player = nil } else { queue.asyncAfter(deadline: .now() + 0.5) { check(box, n + 1) } }
+    }
+}
+
 /// Видеоплеер на движке VLC: сам декодирует все распространённые форматы, без установки кодеков.
 @MainActor
 final class Cinema: NSObject, ObservableObject, AudioSource {
@@ -96,18 +116,12 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
     /// Как и в плеере музыки: stop() асинхронный, поэтому каждому запуску нужен чистый плеер.
     private func renew() {
         let old = vlc
-        old.stop()
-        old.drawable = nil
         vlc = Self.makePlayer(prefs)
         started = false
-        Task { @MainActor in
-            for _ in 0..<100 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                if !old.isPlaying, old.state == .stopped { break }
-            }
-            withExtendedLifetime(old) {}
-        }
+        Retired.take(old)
     }
+
+    deinit { Retired.take(vlc) }
 
     // MARK: Запуск
 
@@ -329,7 +343,10 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         if vlc.currentAudioTrackIndex != audioTrack { audioTrack = vlc.currentAudioTrackIndex }
         if vlc.currentVideoSubTitleIndex != subtitle { subtitle = vlc.currentVideoSubTitleIndex }
         let now = vlc.videoSize
-        if now != size, now.width > 0 { size = now }
+        if now != size, now.width > 0 {
+            size = now
+            if let video { library.learn(video.id, size: now) }
+        }
     }
 
     // MARK: Наблюдение за движком

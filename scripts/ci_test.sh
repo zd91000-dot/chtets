@@ -13,7 +13,7 @@ xcodebuild -project BookVoice.xcodeproj -scheme BookVoice -destination "id=$ID" 
 STATUS=$?
 kill $WATCH
 grep -E "error:|Test Case.*(passed|failed)|TEST (SUCCEEDED|FAILED)" out/test.log
-grep "^WEB " out/test.log | head -10 | sed 's/^/::notice title=web::/'
+grep "^WEB " out/test.log | grep -v играет: | head -10 | sed 's/^/::notice title=web::/'
 [ $STATUS -eq 0 ] || bash scripts/annotate.sh out/test.log
 xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/BookVoice.app
 xcrun simctl launch "$ID" app.chtets.reader; sleep 6

@@ -57,7 +57,7 @@ enum WebVideo {
         case "cartoons": return try await archive("collection:(animationandcartoons OR classic_cartoons)", page: page)
         case "silent": return try await archive("collection:silent_films", page: page)
         case "retro": return try await archive("collection:prelinger", page: page)
-        default: return try await archive("collection:feature_films", page: page)
+        default: return try await archive("collection:feature_films AND -title:(sex OR nude OR erotic)", page: page)
         }
     }
 

@@ -48,6 +48,7 @@ final class VideoTests: XCTestCase {
             } catch { bad.append("\(f.lastPathComponent): \(error.localizedDescription)") }
         }
         cinema.close()
+        print("WEB форматы: \(all.count), не прошли: \(bad.count)")
         XCTAssertTrue(bad.isEmpty, bad.joined(separator: "; "))
         XCTAssertLessThan(bare.count, 4, "без кадра: \(bare)")
     }
@@ -223,7 +224,7 @@ final class VideoTests: XCTestCase {
                     try await wait(40) { cinema.time > 0.5 || cinema.errorText != nil }
                     let ok: Bool = cinema.time > 0.5
                     if ok { played += 1 }
-                    report.append("\(ok ? "играет" : "молчит"): \(i.title.prefix(40)) \(cinema.variant?.label ?? "")")
+                    report.append("\(ok ? "идёт" : "молчит"): \(i.title.prefix(40)) \(cinema.variant?.label ?? "")")
                 }
             } catch { report.append("\(s.title): \(error.localizedDescription)") }
         }
