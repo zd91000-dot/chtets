@@ -164,6 +164,13 @@ final class Player: NSObject, ObservableObject, AudioSource {
         } catch { errorText = "Не удалось включить звук: \(error.localizedDescription)"; return }
         AudioHub.shared.take(self, kind: .book)
         stopAudio()
+        if let b = book {
+            // Дослушанная до конца книга начинается сначала.
+            if library.book(b.id)?.shelf == .done, chapterIndex == chapters.count - 1, sentenceIndex == sentences.count - 1 {
+                load(chapter: 0, sentence: 0)
+            }
+            library.markListening(b.id)
+        }
         start()
     }
 
@@ -207,14 +214,28 @@ final class Player: NSObject, ObservableObject, AudioSource {
     private func chapterFinished() {
         if sleep == .endOfChapter {
             setSleep(.off)
-            if chapterIndex + 1 < chapters.count { stopAudio(); load(chapter: chapterIndex + 1, sentence: 0) }
-            pause()
+            if chapterIndex + 1 < chapters.count { stopAudio(); load(chapter: chapterIndex + 1, sentence: 0); pause() } else { bookFinished() }
         } else if chapterIndex + 1 < chapters.count {
             go(chapter: chapterIndex + 1)
         } else {
-            pause()
-            if let id = book?.id { library.setPosition(Position(chapter: chapterIndex, sentence: sentenceIndex, fraction: 1), for: id) }
+            bookFinished()
         }
+    }
+
+    private func bookFinished() {
+        pause()
+        guard let id = book?.id else { return }
+        library.setPosition(Position(chapter: chapterIndex, sentence: sentenceIndex, fraction: 1), for: id)
+        library.markFinished(id)
+    }
+
+    /// Слушать книгу с самого начала.
+    func restart(_ meta: BookMeta) {
+        open(meta)
+        guard book?.id == meta.id else { return }
+        stopAudio()
+        load(chapter: 0, sentence: 0)
+        play()
     }
 
     private func spoken(_ s: Sentence) -> String {

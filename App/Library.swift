@@ -8,6 +8,9 @@ final class Library: ObservableObject {
     @Published private(set) var books: [BookMeta] = []
     @Published private(set) var importing: ImportState?
     @Published var message: String?
+    /// Последняя отметка, которую можно отменить.
+    @Published private(set) var undo: Undo?
+    struct Undo: Equatable { var id = UUID(); var text: String; var before: [BookMeta] }
 
     private let root: URL
     private var saveTask: Task<Void, Never>?
@@ -21,7 +24,16 @@ final class Library: ObservableObject {
         try? FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
         let index = self.root.appendingPathComponent("library.json")
         if let d = try? Data(contentsOf: index) {
-            if let list = try? JSONDecoder().decode([BookMeta].self, from: d) { books = list }
+            if let list = try? JSONDecoder().decode([BookMeta].self, from: d) {
+                books = list.map { b in
+                    // Книги, дослушанные в прежних версиях, получают отметку, чтобы не потерять её при открытии.
+                    guard b.mark == nil, b.progress >= 0.995 else { return b }
+                    var b = b
+                    b.mark = BookShelf.done.rawValue
+                    b.finishedAt = b.lastOpened
+                    return b
+                }
+            }
             else {
                 // Не затираем нечитаемый список: сохраняем копию.
                 try? FileManager.default.moveItem(at: index, to: self.root.appendingPathComponent("library-\(Int(Date().timeIntervalSince1970)).bak"))
@@ -71,12 +83,47 @@ final class Library: ObservableObject {
 
     func setPosition(_ p: Position, for id: UUID) { change(id) { $0.position = p } }
     func markOpened(_ id: UUID) { change(id) { $0.lastOpened = Date() } }
+
+    // MARK: Полки
+
+    func book(_ id: UUID) -> BookMeta? { books.first { $0.id == id } }
+
+    /// Место в книге не меняется, поэтому отметку всегда можно снять без потерь.
+    func mark(_ ids: Set<UUID>, _ shelf: BookShelf) {
+        let before = books.filter { ids.contains($0.id) && $0.shelf != shelf }
+        guard !before.isEmpty else { return }
+        for b in before {
+            change(b.id) {
+                $0.mark = shelf.rawValue
+                $0.finishedAt = shelf == .done ? Date() : nil
+            }
+        }
+        undo = Undo(text: before.count == 1 ? "«\(before[0].title)»: \(shelf.title.lowercased())" : "\(shelf.title): \(before.count)", before: before)
+    }
+
+    func undoMark() {
+        for b in undo?.before ?? [] { change(b.id) { $0.mark = b.mark; $0.finishedAt = b.finishedAt } }
+        undo = nil
+    }
+    func forgetUndo(_ id: UUID) { if undo?.id == id { undo = nil } }
+
+    /// Включили чтение: книга переходит в «Слушаю», с какой бы полки её ни взяли.
+    func markListening(_ id: UUID) {
+        guard let b = book(id), b.mark != BookShelf.reading.rawValue else { return }
+        change(id) { $0.mark = BookShelf.reading.rawValue; $0.finishedAt = nil }
+        if undo?.before.contains(where: { $0.id == id }) == true { undo = nil }
+    }
+
+    func markFinished(_ id: UUID) { change(id) { $0.mark = BookShelf.done.rawValue; $0.finishedAt = Date() } }
+    func setFavorite(_ ids: Set<UUID>, _ on: Bool) { for id in ids { change(id) { $0.favorite = on } } }
+
     func addBookmark(_ b: Bookmark, to id: UUID) { change(id) { $0.bookmarks.insert(b, at: 0) } }
     func removeBookmark(_ b: UUID, from id: UUID) { change(id) { $0.bookmarks.removeAll { $0.id == b } } }
     func rename(_ id: UUID, title: String, author: String) { change(id) { $0.title = title; $0.author = author } }
 
     func delete(_ id: UUID) {
         books.removeAll { $0.id == id }
+        undo = nil
         try? FileManager.default.removeItem(at: folder(id))
         saveNow()
     }

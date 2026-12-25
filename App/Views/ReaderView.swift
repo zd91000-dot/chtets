@@ -55,6 +55,15 @@ struct ReaderView: View {
             .frame(maxWidth: .infinity)
             icon("list.bullet", "Содержание") { sheet = .contents }
             Menu {
+                if let b = player.book.flatMap({ library.book($0.id) }) {
+                    let done = b.shelf == .done
+                    Button { library.mark([b.id], done ? .reading : .done) } label: {
+                        Label(done ? "Снять отметку «Прослушана»" : BookShelf.done.action, systemImage: done ? "arrow.uturn.backward" : "checkmark.circle")
+                    }
+                    Button { library.setFavorite([b.id], !b.isFavorite) } label: {
+                        Label(b.isFavorite ? "Убрать из избранного" : "В избранное", systemImage: b.isFavorite ? "heart.slash" : "heart")
+                    }
+                }
                 Button { player.addBookmark(); bookmarked.toggle() } label: { Label("Добавить закладку", systemImage: "bookmark") }
                 Button { sheet = .search } label: { Label("Поиск по книге", systemImage: "magnifyingglass") }
                 Button { sheet = .look } label: { Label("Вид текста", systemImage: "textformat.size") }

@@ -45,6 +45,11 @@ for s in playDeck playModes; do
   xcrun simctl io "$ID" screenshot out/$s.png
   xcrun simctl terminate "$ID" app.chtets.reader
 done
+for s in shelves shelvesList; do
+  xcrun simctl launch "$ID" app.chtets.reader -$s; sleep 9
+  xcrun simctl io "$ID" screenshot out/$s.png
+  xcrun simctl terminate "$ID" app.chtets.reader
+done
 xcrun simctl launch "$ID" app.chtets.reader -visual -visualMenu -scene 20; sleep 14
 xcrun simctl io "$ID" screenshot out/visual.png
 xcrun simctl terminate "$ID" app.chtets.reader

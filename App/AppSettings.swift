@@ -56,6 +56,11 @@ struct Prefs: Codable, Equatable {
     var keepAwake = false
     var rules: [PronunciationRule] = []
     var sort = "recent"
+    var sortReversed = false
+    /// Библиотека: что показано, как сгруппировано («shelf», «author», «none»), сеткой или списком.
+    var bookFilter = "all"
+    var bookGroups = "shelf"
+    var bookList = false
     /// Расставлять ударения для нейроголосов.
     var stress = true
     /// Размах интонации дикторов и разные голоса героя и автора.

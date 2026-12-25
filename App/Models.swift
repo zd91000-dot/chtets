@@ -48,6 +48,11 @@ struct BookMeta: Codable, Identifiable, Equatable {
     var chapterLengths: [Int]
     var position = Position()
     var bookmarks: [Bookmark] = []
+    // Новые поля только необязательные: иначе список книг из прежней версии не прочитается.
+    /// Отметка BookShelf, которую поставил человек или плеер.
+    var mark: String?
+    var finishedAt: Date?
+    var favorite: Bool?
 
     var totalLength: Int { max(1, chapterLengths.reduce(0, +)) }
 

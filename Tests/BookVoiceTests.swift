@@ -403,8 +403,75 @@ final class PlayerTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.chapterIndex, 1)
         XCTAssertEqual(library.books[0].progress, 1, accuracy: 0.001)
+        XCTAssertEqual(library.books[0].shelf, .done, "Дослушанная книга отмечается сама")
+        XCTAssertNotNil(library.books[0].finishedAt)
         library.saveNow()
         XCTAssertEqual(Library(root: dir).books.first?.position, library.books[0].position)
+        XCTAssertEqual(Library(root: dir).books.first?.shelf, .done)
+        // Повторное включение дослушанной книги начинает её сначала.
+        player.play()
+        XCTAssertEqual(player.chapterIndex, 0)
+        XCTAssertEqual(library.books[0].shelf, .reading)
+        player.pause()
+    }
+
+    func testBookShelves() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = Library(root: dir)
+        func add(_ title: String, _ author: String, _ size: Int) throws -> UUID {
+            try library.add(ParsedBook(title: title, author: author, language: "ru",
+                                       chapters: [Chapter(title: "А", paragraphs: [String(repeating: "а", count: size)])]), format: "TXT").id
+        }
+        let a = try add("Яблоко", "Чехов", 100), b = try add("Арбуз", "", 300), c = try add("Вишня", "Бунин", 200)
+        XCTAssertTrue(library.books.allSatisfy { $0.shelf == .new })
+        library.setPosition(Position(chapter: 0, sentence: 0, fraction: 0.5), for: a)
+        XCTAssertEqual(library.book(a)?.shelf, .reading)
+
+        // Отметка сохраняет место в книге, отмена возвращает всё как было.
+        library.mark([a, b], .done)
+        XCTAssertEqual(library.book(a)?.shelf, .done)
+        XCTAssertEqual(library.book(a)?.position.fraction, 0.5)
+        XCTAssertEqual(library.undo?.before.count, 2)
+        library.undoMark()
+        XCTAssertEqual(library.book(a)?.shelf, .reading)
+        XCTAssertEqual(library.book(b)?.shelf, .new)
+        XCTAssertNil(library.book(b)?.finishedAt)
+
+        library.mark([b], .done)
+        library.setFavorite([c], true)
+        XCTAssertEqual(BookFilter.list.map { f in library.books.filter(f.contains).count }, [3, 1, 1, 1, 0, 1])
+        for f in BookFilter.list { XCTAssertEqual(BookFilter(f.id), f) }
+
+        let list = library.books
+        XCTAssertEqual(BookSort.title.arrange(list).map(\.id), [b, c, a])
+        XCTAssertEqual(BookSort.title.arrange(list, reversed: true).map(\.id), [a, c, b])
+        XCTAssertEqual(BookSort.author.arrange(list).map(\.id), [c, a, b], "Без автора в конце")
+        XCTAssertEqual(BookSort.short.arrange(list).map(\.id), [a, c, b])
+        XCTAssertEqual(BookSort.progress.arrange(list).map(\.id), [a, c, b])
+        XCTAssertEqual(BookSort.finished.arrange(list).first?.id, b)
+        XCTAssertEqual(BookGroup.make(list, by: "shelf").map(\.title), ["Слушаю", "Новые", "Прослушанные"])
+        XCTAssertEqual(BookGroup.make(list, by: "author").map(\.title), ["Бунин", "Чехов", "Без автора"])
+
+        library.markListening(b)
+        XCTAssertEqual(library.book(b)?.shelf, .reading)
+        library.saveNow()
+        XCTAssertEqual(Library(root: dir).books, library.books)
+    }
+
+    /// Список книг из версии 2.10 и старше открывается без потерь.
+    func testOldLibraryOpens() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let old = #"""
+        [{"id":"5B2E0F0C-0D0E-4B53-9A53-0E6F1B2C3D4E","title":"Т","author":"","language":"ru","format":"TXT","added":700000000,"lastOpened":700000500,
+        "chapterTitles":["А"],"chapterLengths":[10],"position":{"chapter":0,"sentence":1,"fraction":1},"bookmarks":[]},
+        {"id":"6B2E0F0C-0D0E-4B53-9A53-0E6F1B2C3D4E","title":"У","author":"","language":"ru","format":"TXT","added":700000000,
+        "chapterTitles":["А"],"chapterLengths":[10],"position":{"chapter":0,"sentence":0,"fraction":0},"bookmarks":[]}]
+        """#
+        try Data(old.utf8).write(to: dir.appendingPathComponent("library.json"))
+        let books = Library(root: dir).books
+        XCTAssertEqual(books.map(\.shelf), [.done, .new])
+        XCTAssertEqual(books.first?.finishedAt, books.first?.lastOpened)
     }
 
     func testBackdropFollowsReading() async throws {
