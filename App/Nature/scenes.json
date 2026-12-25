@@ -59,42 +59,42 @@
   "file": "doves-1.webp",
   "theme": "doves",
   "focus": 0.5,
-  "water": 0.3,
+  "water": 0,
   "effect": 6
  },
  {
   "file": "doves-2.webp",
   "theme": "doves",
   "focus": 0.5,
-  "water": 0.32,
+  "water": 0,
   "effect": 6
  },
  {
   "file": "forest-1.webp",
   "theme": "forest",
   "focus": 0.5,
-  "water": 0.08,
+  "water": 0,
   "effect": 4
  },
  {
   "file": "forest-2.webp",
   "theme": "forest",
   "focus": 0.6,
-  "water": 0.22,
+  "water": 0,
   "effect": 7
  },
  {
   "file": "forest-3.webp",
   "theme": "forest",
   "focus": 0.6,
-  "water": 0.08,
+  "water": 0,
   "effect": 4
  },
  {
   "file": "forest-4.webp",
   "theme": "forest",
   "focus": 0.62,
-  "water": 0.22,
+  "water": 0,
   "effect": 5
  },
  {
@@ -115,28 +115,28 @@
   "file": "sea-1.webp",
   "theme": "sea",
   "focus": 0.5,
-  "water": 0.44,
+  "water": 0,
   "effect": 0
  },
  {
   "file": "sea-2.webp",
   "theme": "sea",
   "focus": 0.55,
-  "water": 0.28,
+  "water": 0,
   "effect": 0
  },
  {
   "file": "sea-3.webp",
   "theme": "sea",
   "focus": 0.5,
-  "water": 0.36,
+  "water": 0,
   "effect": 0
  },
  {
   "file": "sea-4.webp",
   "theme": "sea",
   "focus": 0.6,
-  "water": 0.36,
+  "water": 0,
   "effect": 3
  },
  {
@@ -171,7 +171,7 @@
   "file": "snow-3.webp",
   "theme": "snow",
   "focus": 0.55,
-  "water": 0.32,
+  "water": 0,
   "effect": 0
  },
  {
@@ -185,7 +185,7 @@
   "file": "sunset-1.webp",
   "theme": "sunset",
   "focus": 0.55,
-  "water": 0.42,
+  "water": 0,
   "effect": 0
  },
  {
@@ -199,7 +199,7 @@
   "file": "sunset-3.webp",
   "theme": "sunset",
   "focus": 0.6,
-  "water": 0.36,
+  "water": 0,
   "effect": 0
  }
 ]

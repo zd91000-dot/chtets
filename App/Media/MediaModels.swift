@@ -40,6 +40,8 @@ struct WebInfo: Codable, Equatable, Hashable {
     var cover = ""
     var license = ""
     var page = ""
+    /// Дата видео: нужна, когда скачанный файл попадает в медиатеку.
+    var published: String?
 }
 
 struct Playlist: Codable, Identifiable, Equatable {

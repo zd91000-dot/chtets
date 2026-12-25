@@ -13,6 +13,10 @@ struct NaturePhoto: Codable, Equatable {
     var water: Double
     var effect: Int
 
+    /// Карта планов рядом с картиной: глубина, вода и небо.
+    var planURL: URL? { file.hasPrefix("/") ? nil : Bundle.main.url(forResource: "Nature/" + (file as NSString).deletingPathExtension + "-plan", withExtension: "png") }
+    var sway: Float { theme == "beach" ? 1 : 0 }
+
     var url: URL? { file.hasPrefix("/") ? URL(fileURLWithPath: file) : Bundle.main.url(forResource: "Nature/" + file, withExtension: nil) }
 
     static let bundled: [NaturePhoto] = {
@@ -92,7 +96,7 @@ final class NatureStore: ObservableObject {
 
 /// Показ снимков по кругу с наплывом. Следующий снимок готовится заранее.
 final class NatureSlides {
-    struct Slide { let photo: NaturePhoto; let texture: MTLTexture; let started: Double }
+    struct Slide { let photo: NaturePhoto; let texture: MTLTexture; let plan: MTLTexture?; let started: Double }
     static let fade = 2.6
 
     private let device: MTLDevice
@@ -102,7 +106,7 @@ final class NatureSlides {
     private var at = 0
     private var loading = false
     private var failures = 0
-    private var ready: (photo: NaturePhoto, texture: MTLTexture)?
+    private var ready: (photo: NaturePhoto, texture: MTLTexture, plan: MTLTexture?)?
     private(set) var current: Slide?
     private(set) var next: Slide?
 
@@ -134,10 +138,11 @@ final class NatureSlides {
         // Картина в полном разрешении раскрывается в фоне, чтобы заставка не дёргалась.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let texture = Self.texture(url, queue)
+            let plan = photo.planURL.flatMap { Self.texture($0, queue) }
             DispatchQueue.main.async {
                 guard let self, self.key == mine else { return }
                 self.loading = false
-                if let texture { self.ready = (photo, texture); self.failures = 0 } else { self.failures += 1 }
+                if let texture { self.ready = (photo, texture, plan); self.failures = 0 } else { self.failures += 1 }
             }
         }
     }
@@ -169,14 +174,14 @@ final class NatureSlides {
             next = nil
         }
         guard let c = current else {
-            if let r = ready { current = Slide(photo: r.photo, texture: r.texture, started: time); ready = nil } else { load() }
+            if let r = ready { current = Slide(photo: r.photo, texture: r.texture, plan: r.plan, started: time); ready = nil } else { load() }
             return 0
         }
         let foreign: Bool = !order.contains(c.photo)
         if order.count > 1 || foreign {
             let due: Bool = foreign || (every > 0 && time - c.started > every)
             if ready == nil, foreign || (every > 0 && time - c.started > every - 6) { load() }
-            if due, let r = ready { next = Slide(photo: r.photo, texture: r.texture, started: time); ready = nil }
+            if due, let r = ready { next = Slide(photo: r.photo, texture: r.texture, plan: r.plan, started: time); ready = nil }
         }
         return 0
     }

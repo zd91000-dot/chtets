@@ -1,5 +1,21 @@
 import Foundation
 
+enum VideoDate {
+    /// «2024-03-05T10:00:00Z» → «5 марта 2024», «1936» → «1936 год».
+    static func text(_ raw: String) -> String {
+        let p = raw.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard let year = p.first, (1850...2100).contains(year) else { return "" }
+        guard p.count == 3, (1...12).contains(p[1]), (1...31).contains(p[2]) else { return "\(year) год" }
+        let months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+        return "\(p[2]) \(months[p[1] - 1]) \(year)"
+    }
+    static func text(_ d: Date) -> String { text(iso(d)) }
+    static func iso(_ d: Date) -> String {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+}
+
 /// Один вариант качества видео из интернета.
 struct VideoVariant: Codable, Equatable, Hashable {
     var height: Int
@@ -27,6 +43,8 @@ struct Video: Codable, Identifiable, Equatable, Hashable {
     var position = 0.0
     var watched = false
     var seenAt: Date?
+    /// Когда видео снято или опубликовано: 2024-03-05 или только год.
+    var published: String?
     /// Файлы субтитров, которые лежат рядом с видео.
     var subtitles: [String] = []
     /// Ссылка на файл, который остаётся в другом приложении и не копируется.
@@ -49,6 +67,12 @@ struct Video: Codable, Identifiable, Equatable, Hashable {
         case 1...: return "\(height)p"
         default: return ""
         }
+    }
+    /// Дата под названием. У старых записей без даты показываем, когда их добавили.
+    var dateText: String {
+        let known = VideoDate.text(published ?? "")
+        if !known.isEmpty || isOnline { return known }
+        return "Добавлено " + VideoDate.text(added)
     }
     var details: String {
         var parts: [String] = []

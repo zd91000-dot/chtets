@@ -296,18 +296,47 @@ vec3 sSphere(vec2 uv, vec2 p ARG) {
 }
 
 vec2 flip(vec2 q) { return vec2(q.x, 1.0 - q.y); }
-// 20. Фотографии природы: камера медленно плывёт, вода колышется, снимки сменяются наплывом.
-// U.p1, U.p2: пропорции снимка, время показа, центр интереса, высота воды. U.p3: наплыв, эффект, рисунок поверх, окраска. U.p4: движение, затемнение.
-vec2 shot(vec2 uv, vec4 ph ARG) {
+// 20. Пейзажи: камера плывёт, ближние предметы сдвигаются сильнее дальних, облака идут по небу, вода живёт, пальмы качаются.
+// U.p1, U.p2: пропорции снимка, время показа, центр интереса, высота воды (для своих фото). U.p3: наплыв, эффект, рисунок поверх, окраска.
+// U.p4: движение, затемнение, качание пальм на первом и втором снимке.
+// Карта планов: r близость (0 далеко), g вода, b небо.
+vec2 view(vec2 uv, vec4 ph ARG) {
     float V = U.res.x / U.res.y; float A = ph.x; float m = U.p4.x;
-    float z = 1.03 + m * (0.09 + 0.07 * sin(ph.y * 0.045)) + U.bass * 0.012 * m; vec2 vis = A > V ? vec2(V / A, 1.0) : vec2(1.0, A / V); vis /= z;
+    float z = 1.05 + m * (0.085 + 0.065 * sin(ph.y * 0.045)) + U.bass * 0.008 * m; vec2 vis = A > V ? vec2(V / A, 1.0) : vec2(1.0, A / V); vis /= z;
     vec2 room = (1.0 - vis) * 0.5; vec2 c = vec2(ph.z, 0.5) + m * vec2(sin((ph.y - 17.0) * 0.06) * min(room.x, 0.07), cos(ph.y * 0.037) * room.y * 0.8);
-    c = clamp(c, 0.5 - room, 0.5 + room); vec2 q = c + (uv - 0.5) * vis;
-    if (q.y < ph.w) {
-        float d = (ph.w - q.y) / max(ph.w, 0.05); float k = smoothstep(0.0, 0.25, d) * (0.4 + 0.6 * d) * m; float f = 90.0 / (0.25 + d);
-        q.x += k * 0.0022 * sin(q.y * f + U.time * 1.9 + 3.0 * noise(q * 14.0)); q.y += k * 0.0016 * sin(q.x * 38.0 + q.y * f * 0.7 - U.time * 1.4);
+    c = clamp(c, 0.5 - room, 0.5 + room); return c + (uv - 0.5) * vis;
+}
+vec3 land(vec2 uv, vec4 ph, float sway, float side ARG) {
+    float m = U.p4.x; float t = U.time; vec2 q = view(uv, ph PASS);
+    // Уровень чёткости считаем сами: внутри условий видеокарта его не знает.
+    float px = U.res.x / U.res.y > ph.x ? 1.0 / U.res.x : 1.0 / (U.res.y * ph.x); float lod = max(0.0, log2((side < 0.5 ? COVERW : NEXTW) * px / 1.05) - 0.6); vec3 pl = side < 0.5 ? PLAN(flip(q)) : PLANB(flip(q));
+    // Сдвиг планов: три уточнения находят точку, которая после сдвига оказалась здесь.
+    vec2 push = m * vec2(sin(ph.y * 0.11) * 0.020, cos(ph.y * 0.083) * 0.007); vec2 r = q;
+    for (int i = 0; i < 3; i++) { r = q + push * (pl.r - 0.22); pl = side < 0.5 ? PLAN(flip(r)) : PLANB(flip(r)); }
+    float sky = smoothstep(0.80, 0.98, pl.b); float sea = smoothstep(0.55, 0.95, pl.g);
+    r.x += smoothstep(0.28, 0.50, pl.r) * sway * m * 0.006 * smoothstep(0.20, 0.9, r.y) * (sin(t * 0.8 + r.y * 2.0) + 0.45 * sin(t * 1.9 + r.x * 9.0));
+    float edge = 0.0; if (ph.w > 0.0 && r.y < ph.w) { sea = smoothstep(0.0, 0.03, ph.w - r.y); pl.r = 1.0 / (1.0 + 5.0 * r.y / max(ph.w, 0.05)); edge = 1.0; }
+    if (sea > 0.01) {
+        // Чем дальше вода, тем мельче и чаще рябь.
+        float n = clamp(pl.r, 0.03, 1.0); float dist = 1.0 / n; vec2 w = vec2((r.x - 0.5) * dist * 9.0, dist * 7.0); float amp = sea * m * (0.35 + 0.65 * n) * n;
+        float a = noise(w * 1.3 + vec2(t * 0.35, -t * 0.55)) - 0.5; float b = noise(w * 2.7 + vec2(-t * 0.5, -t * 0.8)) - 0.5;
+        vec2 o = vec2(a * 0.013 + b * 0.007, a * 0.005 + b * 0.004) * amp; vec3 k = side < 0.5 ? PLAN(flip(r + o)) : PLANB(flip(r + o)); r += o * (edge > 0.5 ? 1.0 : smoothstep(0.4, 0.9, k.g));
     }
-    return clamp(q, 0.001, 0.999);
+    r = clamp(r, 0.001, 0.999); vec3 c = side < 0.5 ? COVERL(flip(r), lod) : NEXTL(flip(r), lod);
+    if (sky > 0.01) {
+        // Облака: две фазы сдвига сменяют друг друга, поэтому поток не кончается и не дёргается.
+        float f = t / 46.0; float p1 = fract(f); float p2 = fract(f + 0.5); vec2 dir = vec2(0.050, 0.004) * m;
+        vec2 a = clamp(r + dir * (p1 - 0.5), 0.001, 0.999); vec2 b = clamp(r + dir * (p2 - 0.5), 0.001, 0.999);
+        float ka = smoothstep(0.86, 0.99, side < 0.5 ? PLAN(flip(a)).b : PLANB(flip(a)).b); float kb = smoothstep(0.86, 0.99, side < 0.5 ? PLAN(flip(b)).b : PLANB(flip(b)).b);
+        vec3 ca = mix(c, side < 0.5 ? COVERL(flip(a), lod) : NEXTL(flip(a), lod), ka); vec3 cb = mix(c, side < 0.5 ? COVERL(flip(b), lod) : NEXTL(flip(b), lod), kb); c = mix(c, mix(ca, cb, abs(p1 * 2.0 - 1.0)), sky);
+    }
+    if (sea > 0.01) {
+        // Блики вспыхивают там, где на воде уже лежит свет.
+        float l = dot(c, vec3(0.3, 0.6, 0.1)); float dist = 1.0 / clamp(pl.r, 0.05, 1.0); vec2 g = vec2(r.x * 150.0, dist * 26.0); vec2 id = floor(g); float h = hash2(id);
+        float s = pow(0.5 + 0.5 * sin(t * (1.2 + 2.0 * h) + h * 60.0), 14.0) * step(0.55, h); vec2 e = fract(g) - 0.5;
+        c += c * s * smoothstep(0.42, 0.85, l) * smoothstep(0.5, 0.0, length(e * vec2(1.0, 1.4))) * sea * m * (0.9 + U.level);
+    }
+    return c;
 }
 float bird(vec2 p, float t) {
     float fl = sin(t); float x = abs(p.x); float y = p.y - x * (0.55 * fl + 0.12) + x * x * (0.5 + 0.35 * fl) * 1.4;
@@ -356,7 +385,11 @@ vec3 overlay(vec3 c, vec2 uv, vec2 p ARG) {
     float on = smoothstep(R, R + 0.004, r) * smoothstep(R + 0.010 + k * 0.15, R + 0.006 + k * 0.15, r) * smoothstep(0.14, 0.28, f) * smoothstep(0.86, 0.72, f); return mix(c, pal(a PASS) * 0.8 + 0.2, on * 0.92) + pal(a PASS) * 0.004 / (abs(r - R) + 0.012);
 }
 vec3 sPhoto(vec2 uv, vec2 p ARG) {
-    vec3 c = COVER(flip(shot(uv, U.p1 PASS))); if (U.p3.x > 0.001) c = mix(c, NEXT(flip(shot(uv, U.p2 PASS))), smoothstep(0.0, 1.0, U.p3.x));
+    vec3 c = land(uv, U.p1, U.p4.z, 0.0 PASS);
+    if (U.p3.x > 0.001) {
+        // Новый пейзаж проступает от светлых мест к тёмным мягкой волной.
+        vec3 n = land(uv, U.p2, U.p4.w, 1.0 PASS); float k = U.p3.x; float wave = 0.55 * dot(n, vec3(0.3, 0.6, 0.1)) + 0.45 * noise(p * 2.2 + 7.0); c = mix(c, n, smoothstep(0.0, 1.0, clamp(k * 1.8 - (1.0 - wave) * 0.8, 0.0, 1.0)));
+    }
     float g = dot(c, vec3(0.3, 0.6, 0.1)); vec3 tint = mix(pal(0.1 PASS), pal(0.45 PASS), g) * (0.25 + g * 1.1); c = mix(c, tint, U.p3.w);
     c = effects(c, uv, p PASS); vec2 v = uv - 0.5; c *= 1.0 - U.p4.y * (0.35 + 1.3 * dot(v, v)); return overlay(c, uv, p PASS);
 }
@@ -370,6 +403,6 @@ vec3 scene(vec2 frag ARG) {
     else if (s == 20) c = sPhoto(uv, p PASS); else if (s == 21) c = overlay(effects(vec3(0.0), uv, p PASS), uv, p PASS);
     else if (s == 16) c = sVinyl(uv, p PASS); else if (s == 17) c = sCover(uv, p PASS); else if (s == 18) c = sVU(uv, p PASS); else c = sSphere(uv, p PASS);
     float lum = max(c.r, max(c.g, c.b)); if (s < 20) c += U.c4.rgb * U.c4.a * max(1.0 - lum, 0.0) * (0.75 + 0.5 * uv.y);
-    c = max(c, 0.0) * U.light; c = c / (1.0 + max(max(c.r, max(c.g, c.b)) - 0.8, 0.0));
+    c = max(c, 0.0) * U.light; if (s < 20) c = c / (1.0 + max(max(c.r, max(c.g, c.b)) - 0.8, 0.0)); // пейзажи остаются такими яркими, как нарисованы
     float g = hash2(frag + fract(U.time) * 61.0) - 0.5; return c + g / 255.0;
 }

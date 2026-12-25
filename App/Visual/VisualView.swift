@@ -14,13 +14,19 @@ enum VisualShader {
     #define vec4 float4
     struct Uni { float2 res; float time, style, bass, level, beat, left, right, bars, light, pad; float4 c1, c2, c3, c4; float4 p1, p2, p3, p4; float sp[64]; float pk[64]; float wv[128]; };
     constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(4));
-    #define ARG , constant Uni& U, texture2d<float> cov, texture2d<float> nxt
-    #define PASS , U, cov, nxt
+    #define ARG , constant Uni& U, texture2d<float> cov, texture2d<float> nxt, texture2d<float> pla, texture2d<float> plb
+    #define PASS , U, cov, nxt, pla, plb
     #define SP(i) U.sp[i]
     #define PK(i) U.pk[i]
     #define WV(i) U.wv[i]
     #define NEXT(q) nxt.sample(smp, (q), bias(-0.6)).rgb
     #define COVER(q) cov.sample(smp, (q), bias(-0.6)).rgb
+    #define COVERL(q, l) cov.sample(smp, (q), level(l)).rgb
+    #define NEXTL(q, l) nxt.sample(smp, (q), level(l)).rgb
+    #define COVERW float(cov.get_width())
+    #define NEXTW float(nxt.get_width())
+    #define PLAN(q) pla.sample(smp, (q), level(0.0)).rgb
+    #define PLANB(q) plb.sample(smp, (q), level(0.0)).rgb
     static float mod(float x, float y) { return x - y * floor(x / y); }
     static float atan(float y, float x) { return atan2(y, x); }
     static float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -31,8 +37,9 @@ enum VisualShader {
 
     struct V { float4 p [[position]]; };
     vertex V vmain(uint i [[vertex_id]]) { V o; o.p = float4(float(i % 2) * 4.0 - 1.0, float(i / 2) * 4.0 - 1.0, 0.0, 1.0); return o; }
-    fragment float4 fmain(V in [[stage_in]], constant Uni& U [[buffer(0)]], texture2d<float> cov [[texture(0)]], texture2d<float> nxt [[texture(1)]]) {
-        float3 c = scene(float2(in.p.x, U.res.y - in.p.y), U, cov, nxt);
+    fragment float4 fmain(V in [[stage_in]], constant Uni& U [[buffer(0)]], texture2d<float> cov [[texture(0)]], texture2d<float> nxt [[texture(1)]],
+                          texture2d<float> pla [[texture(2)]], texture2d<float> plb [[texture(3)]]) {
+        float3 c = scene(float2(in.p.x, U.res.y - in.p.y), U, cov, nxt, pla, plb);
         // Поверх видео рисунок прозрачный: видно только то, что светится.
         if (int(U.style + 0.5) == 21) { return float4(min(c, 1.0), clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0)); }
         return float4(c, 1.0);
@@ -50,6 +57,12 @@ enum VisualShader {
         let state = try device.makeRenderPipelineState(descriptor: d)
         ready = state
         return state
+    }
+
+    static func flatPlan(_ device: MTLDevice) -> MTLTexture? {
+        let t = device.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false))
+        t?.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8](arrayLiteral: 56, 0, 0, 255), bytesPerRow: 4)
+        return t
     }
 
     static func uniforms(_ look: VisualRenderer.Look, _ s: SoundPicture, size: CGSize, time: Double, photo: [Float] = [Float](repeating: 0, count: 16)) -> [Float] {
@@ -76,6 +89,8 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
     private let queue: MTLCommandQueue?
     private var state: MTLRenderPipelineState?
     private var cover: MTLTexture?
+    /// Пустая карта планов для своих фотографий.
+    private var flat: MTLTexture?
     private(set) var slides: NatureSlides?
     private var time = Double.random(in: 5...60)
     private var last = 0.0
@@ -94,6 +109,7 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         super.init()
         guard let device = VisualShader.device else { return }
         slides = NatureSlides(device)
+        flat = VisualShader.flatPlan(device)
         // Сборка шейдеров занимает доли секунды, экран её ждать не должен.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let made = try? VisualShader.pipeline(device)
@@ -137,13 +153,13 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         let before = last
         last = now
         fit(view)
-        guard let state, let cover, let pass = view.currentRenderPassDescriptor, let buffer = queue?.makeCommandBuffer(),
+        guard let state, let cover, let flat, let pass = view.currentRenderPassDescriptor, let buffer = queue?.makeCommandBuffer(),
               let e = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         var shown = look
         flowed += min(max(now - before, 0), 0.1) * look.flow * 40
         shown.colors = look.colors.map { VisualStore.adjust($0, hue: look.hue + flowed, saturation: look.saturation) }
         let scene = VisualScene.named(look.scene)
-        var first = cover, second = cover
+        var first = cover, second = cover, firstPlan = flat, secondPlan = flat
         var photo: [Float] = [Float](repeating: 0, count: 16)
         photo[9] = Float(max(look.effect, 0)); photo[10] = Float(look.overlay); photo[11] = Float(look.tint); photo[12] = Float(look.motion); photo[13] = Float(look.dim)
         if scene.theme == "video" { shown.scene = 21 }
@@ -156,8 +172,8 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
                 photo[at + 2] = Float(s.photo.focus)
                 photo[at + 3] = Float(s.photo.water)
             }
-            if let c = slides.current { first = c.texture; second = c.texture; put(c, 0); put(c, 4) } else { photo[0] = 1; photo[4] = 1; photo[2] = 0.5; photo[6] = 0.5 }
-            if let n = slides.next { second = n.texture; put(n, 4) }
+            if let c = slides.current { first = c.texture; second = c.texture; firstPlan = c.plan ?? flat; secondPlan = firstPlan; photo[14] = c.photo.sway; photo[15] = photo[14]; put(c, 0); put(c, 4) } else { photo[0] = 1; photo[4] = 1; photo[2] = 0.5; photo[6] = 0.5 }
+            if let n = slides.next { second = n.texture; secondPlan = n.plan ?? flat; photo[15] = n.photo.sway; put(n, 4) }
             photo[8] = blend
             if look.effect < 0 { photo[9] = Float((blend > 0.5 ? slides.next : slides.current)?.photo.effect ?? 0) }
         }
@@ -166,6 +182,8 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         e.setFragmentBytes(u, length: u.count * 4, index: 0)
         e.setFragmentTexture(first, index: 0)
         e.setFragmentTexture(second, index: 1)
+        e.setFragmentTexture(firstPlan, index: 2)
+        e.setFragmentTexture(secondPlan, index: 3)
         e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         e.endEncoding()
         if let d = view.currentDrawable { buffer.present(d) }

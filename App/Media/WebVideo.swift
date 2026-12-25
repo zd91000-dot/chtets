@@ -28,6 +28,9 @@ struct WebVideoItem: Codable, Identifiable, Equatable, Hashable {
     var views = 0
     var published = ""
     var id: String { source + ":" + key }
+    /// Полная дата, а если каталог знает только год, то год.
+    var date: String { VideoDate.text(published).isEmpty ? year : published }
+    var dateText: String { VideoDate.text(date) }
 }
 
 /// Открытые видеокаталоги. Наружу уходит только текст поиска.
@@ -102,6 +105,7 @@ enum WebVideo {
         struct List: Decodable { let playlistUrl: String?, files: [File]? }
         struct Label: Decodable { let label: String? }
         let uuid: String, name: String?, duration: Double?, downloadEnabled: Bool?, files: [File]?, streamingPlaylists: [List]?
+        let publishedAt: String?, originallyPublishedAt: String?
         let licence: Label?, channel: TubeItem.Person?, previewPath: String?, thumbnailPath: String?, description: String?, isLive: Bool?
     }
     static func peertubeVideo(_ data: Data, host: String, item: WebVideoItem?) throws -> Video {
@@ -125,7 +129,8 @@ enum WebVideo {
         let page = item?.page ?? "https://\(host)/videos/watch/\(v.uuid)"
         let info = WebInfo(source: VideoSource.peertube.title, stream: list[0].url, cover: cover, license: v.licence?.label ?? "", page: page)
         return Video(id: WebMusic.uuid("peertube:" + v.uuid), title: v.name ?? item?.title ?? "Видео", author: v.channel?.displayName ?? item?.author ?? host,
-                     format: "MP4", duration: v.duration ?? 0, height: list.map(\.height).max() ?? 0, web: info, variants: list)
+                     format: "MP4", duration: v.duration ?? 0, height: list.map(\.height).max() ?? 0,
+                     published: v.originallyPublishedAt ?? v.publishedAt ?? item?.published, web: info, variants: list)
     }
 
     // MARK: Архив Интернета
@@ -205,7 +210,8 @@ enum WebVideo {
             let info = WebInfo(source: VideoSource.archive.title, stream: best.url, cover: "https://archive.org/services/img/" + id,
                                license: text(meta["licenseurl"]), page: "https://archive.org/details/" + id)
             result.append(Video(id: WebMusic.uuid("archive:" + id + "/" + key), title: order.count > 1 ? episode : title, author: author.isEmpty ? title : author,
-                                format: ext(best.url).uppercased(), duration: length, height: best.height, web: info, variants: list,
+                                format: ext(best.url).uppercased(), duration: length, height: best.height,
+                                published: VideoDate.text(text(meta["date"])).isEmpty ? text(meta["year"]) : text(meta["date"]), web: info, variants: list,
                                 subtitleLinks: own.isEmpty ? nil : own))
         }
         guard !result.isEmpty else { throw WebError.text("В этой записи Архива нет открытых видео.") }
@@ -249,7 +255,7 @@ enum WebVideo {
         let subs = links.filter { ["srt", "vtt"].contains(($0 as NSString).pathExtension.lowercased()) }
         let info = WebInfo(source: VideoSource.nasa.title, stream: first.url, cover: item.cover, license: "", page: item.page)
         return Video(id: WebMusic.uuid("nasa:" + item.key), title: item.title, author: item.author, format: "MP4", duration: item.duration,
-                     web: info, variants: list, subtitleLinks: subs.isEmpty ? nil : Array(subs.prefix(1)))
+                     published: item.date, web: info, variants: list, subtitleLinks: subs.isEmpty ? nil : Array(subs.prefix(1)))
     }
 
     // MARK: Открытие
@@ -310,6 +316,7 @@ enum WebVideo {
         guard let one = chosen ?? Cinema.choose(list, limit: limit), !one.download.isEmpty, var web = v.web else { return nil }
         web.download = one.download
         let ext = (URL(string: one.url)?.pathExtension ?? "").uppercased()
+        web.published = v.published
         return Track(id: v.id, title: v.title, artist: v.author, file: "", format: ext.isEmpty ? "MP4" : ext, duration: v.duration, web: web)
     }
 }

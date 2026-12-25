@@ -371,6 +371,17 @@ final class VideoTests: XCTestCase {
         XCTAssertTrue(model.categories { 0 }.contains("space"))
     }
 
+    func testVideoDates() {
+        XCTAssertEqual(VideoDate.text("2024-03-05T10:00:00.000Z"), "5 марта 2024")
+        XCTAssertEqual(VideoDate.text("1936"), "1936 год")
+        XCTAssertEqual(VideoDate.text("нет"), "")
+        let web = WebInfo(source: "Тест", stream: "https://a.b/c.mp4")
+        let v = Video(title: "a", published: "2020-01-02", web: web, variants: [VideoVariant(height: 0, label: "", url: "https://a.b/c.mp4", download: "https://a.b/c.mp4")])
+        XCTAssertEqual(WebVideo.ticket(v, limit: 0)?.web?.published, "2020-01-02", "дата сохраняется при скачивании")
+        XCTAssertTrue(Video(title: "a").dateText.hasPrefix("Добавлено "))
+        XCTAssertEqual(WebVideoItem(source: "archive", key: "a", title: "a", year: "1925").dateText, "1925 год")
+    }
+
     func testMiniBar() {
         XCTAssertTrue(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: []))
         XCTAssertFalse(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: [2]))

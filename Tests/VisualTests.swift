@@ -101,6 +101,8 @@ final class VisualTests: XCTestCase {
             e.setFragmentBytes(u, length: u.count * 4, index: 0)
             e.setFragmentTexture(cover, index: 0)
             e.setFragmentTexture(cover, index: 1)
+            e.setFragmentTexture(VisualShader.flatPlan(device), index: 2)
+            e.setFragmentTexture(VisualShader.flatPlan(device), index: 3)
             e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             e.endEncoding()
             let copy = try XCTUnwrap(b.makeBlitCommandEncoder())
@@ -166,6 +168,8 @@ final class VisualTests: XCTestCase {
             let u = try XCTUnwrap(p.url, p.file)
             let i = try XCTUnwrap(NatureStore.shrink(try Data(contentsOf: u)), p.file)
             XCTAssertGreaterThanOrEqual(min(i.width, i.height), 2600, p.file)
+            let plan = try XCTUnwrap(p.planURL, p.file)
+            XCTAssertNotNil(NatureStore.shrink(try Data(contentsOf: plan)), p.file)
         }
         for s in VisualScene.nature where !["own", "video", "all"].contains(s.theme) {
             XCTAssertGreaterThanOrEqual(list.filter { $0.theme == s.theme }.count, 2, s.name)

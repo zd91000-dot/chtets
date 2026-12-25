@@ -89,7 +89,8 @@ struct VideoFeedView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(c.item.title).font(.headline).lineLimit(2)
-                    Text([c.item.author, c.item.year, VideoSource(rawValue: c.item.source)?.title ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
+                    if !c.item.dateText.isEmpty { Text(c.item.dateText).font(.caption).foregroundStyle(.secondary) }
+                    Text([c.item.author, VideoSource(rawValue: c.item.source)?.title ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     Label(text(c.reason), systemImage: "sparkles").font(.caption).foregroundStyle(.tint).lineLimit(1)
                 }

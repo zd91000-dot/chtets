@@ -208,8 +208,8 @@ struct WebVideoView: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(i.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                Text([i.author, i.year].filter { !$0.isEmpty }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Text(VideoSource(rawValue: i.source)?.title ?? "").font(.caption2).foregroundStyle(.secondary)
+                Text([i.author, VideoSource(rawValue: i.source)?.title ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(i.dateText).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
@@ -310,7 +310,8 @@ struct WebVideoPage: View {
             .listRowSeparator(.hidden)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title).font(.headline)
-                Text([item.author, item.year, VideoSource(rawValue: item.source)?.title ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
+                if !item.dateText.isEmpty { Text(item.dateText).font(.subheadline).foregroundStyle(.secondary) }
+                Text([item.author, VideoSource(rawValue: item.source)?.title ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
                 if let page = URL(string: item.page) { Link("Открыть страницу", destination: page).font(.caption) }
             }
             .listRowSeparator(.hidden)

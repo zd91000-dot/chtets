@@ -2,7 +2,7 @@
 <script id=fs type=x>#version 300 es
 precision highp float; precision highp int;
 uniform vec2 R; uniform vec2 J; uniform vec3 cam, look, sun, sunC, top, hor, fogC, groundA, groundB, leafA, leafB, waterC;
-uniform float fov, seed, H, S, snow, water, valley, vw, fog, fogH, trees, treeH, round_, cloud, stars, aurora, wave, road, trail, expo, near_, cone, sandy, sunSize, amb;
+uniform float pass_, fov, seed, H, S, snow, water, valley, vw, fog, fogH, trees, treeH, round_, cloud, stars, aurora, wave, road, trail, expo, near_, cone, sandy, sunSize, amb;
 out vec4 O;
 float h1(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec2 h2(vec2 p){return vec2(h1(p),h1(p+71.7));}
@@ -20,18 +20,22 @@ float terr(vec2 q,int oc){if(H<.2)return water-3.;vec2 p=q*S+seed;float a=0.,b=1
 float treeAt(vec3 p,out vec3 id){float best=1e5,bh=0.;id=vec3(0);if(trees<=0.)return best;float c=.42*treeH/.35;vec2 g=floor(p.xz/c);for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){vec2 k=g+vec2(i,j);vec2 r=h2(k+seed);if(h1(k*1.7+3.)>trees)continue;vec2 o=(k+.2+.6*r)*c;
  float dens=n2(o*.6+seed);if(dens<.62-trees*.6)continue;float b=terr(o,4);if(b<water+.06||b>snow*1.02+.4&&snow<50.&&round_>0.||b>H*.5)continue;if(road>0.&&abs(o.x-rx(o.y))<.75)continue;float hh=treeH*(.6+.7*r.y);
  vec2 e=vec2(length(p.xz-o),p.y-b);float d;if(round_>0.){vec3 q=vec3(p.x-o.x,e.y-hh*.6,p.z-o.y);d=length(q*vec3(1.,.78,1.))-hh*.40;d=min(d,max(e.x-hh*.03,abs(e.y-hh*.2)-hh*.25));}
- else{float y=clamp(e.y/hh,0.,1.);float an=atan(p.z-o.y,p.x-o.x);float w=(1.-y)*hh*.21*(.66+.34*fract(-y*13.+.25*sin(an*5.+r.x*9.)+.15*sin(an*11.)))+.002;d=max(e.x-w-.016*hh*sin(an*13.+y*50.)*(1.-y),e.y-hh)*.5;}
- if(d<best){best=d;id=vec3(r,e.y/hh);bh=hh;}}if(best<bh){vec3 q=p/bh;best+=round_>0.?bh*(.22*(n3(q*6.)-.5)+.11*(n3(q*21.)-.5)+.05*(n3(q*60.)-.5)):-.012*bh*(n3(q*24.)-.5);if(round_>0.)best*=.6;}return best;}
-float hit(vec3 ro,vec3 rd,float tm,int steps,out int what){float t=.02;what=0;vec3 id;for(int i=0;i<steps;i++){vec3 p=ro+rd*t;if(p.y>H*1.9+7.5*step(.01,cone)&&rd.y>0.)break;float h=p.y-terr(p.xz,t<8.?9:6);float d=h*.38;int w=1;if(trees>0.&&h<treeH*2.2&&t<34.){float q=treeAt(p,id);if(q<d){d=q;w=2;}}if(d<.0006*t+.0004){what=w;return t;}t+=max(d,.0004*t);if(t>tm)break;}return -1.;}
+ else{float y=clamp(e.y/hh,0.,1.);float an=atan(p.z-o.y,p.x-o.x);float w=(1.-y)*hh*.25*(.50+.50*fract(-y*17.+.30*sin(an*5.+r.x*9.)+.18*sin(an*11.+y*20.)))+.0008;d=max(e.x-w-.016*hh*sin(an*13.+y*50.)*(1.-y),e.y-hh)*.5;}
+ if(d<best){best=d;id=vec3(r,e.y/hh);bh=hh;}}if(best<bh){vec3 q=p/bh;best+=round_>0.?bh*(.22*(n3(q*6.)-.5)+.11*(n3(q*21.)-.5)+.05*(n3(q*60.)-.5)):-.016*bh*(1.-id.z)*(n3(q*24.)+.8*n3(q*70.)-.9);if(round_>0.)best*=.6;}return best;}
+float hit(vec3 ro,vec3 rd,float tm,int steps,out int what){float t=.02;what=0;vec3 id;for(int i=0;i<steps;i++){vec3 p=ro+rd*t;if(p.y>H*1.9+7.5*step(.01,cone)&&rd.y>0.)break;float h=p.y-terr(p.xz,t<8.?9:6);float d=h*.38;int w=1;if(trees>0.&&h<treeH*2.2&&t<34.){float q=treeAt(p,id);if(q<d){d=q;w=2;}}if(d<(w==2?.00012*t+.0001:.0006*t+.0004)){what=w;return t;}t+=max(d,.0004*t);if(t>tm)break;}return -1.;}
 float shad(vec3 p,vec3 l){float r=1.,t=.03;vec3 id;for(int i=0;i<60;i++){vec3 q=p+l*t;float h=q.y-terr(q.xz,5);if(trees>0.&&h<treeH*1.6&&t<3.)h=min(h,treeAt(q,id)*1.5);r=min(r,14.*h/t);if(r<.002||q.y>H*1.9+6.)break;t+=clamp(h*.5,.02,.8);}return clamp(r,0.,1.);}
+float cden(vec3 p){float b=fb(p.xy*.62+seed*.7);float e=.34*(n3(vec3(p.xy*2.1+seed,p.z*2.2))-.5)+.17*(n3(vec3(p.xy*5.3,p.z*4.5+3.))-.5)+.085*(n3(vec3(p.xy*13.,p.z*9.))-.5)+.05*(n2(p.xy*31.)-.5);float th=.735-.40*cloud;float sh=smoothstep(0.,.10,p.z)*(1.-.75*p.z);return clamp((b+e-th-(1.-sh)*.22)*7.,0.,1.);}
 vec3 sky(vec3 rd){float y=max(rd.y,0.);vec3 c=mix(hor,top,1.-exp(-y*4.2));float s=max(dot(rd,sun),0.);c+=sunC*(.32*pow(s,7.)+.45*pow(s,60.)*.8)*(1.-.4*stars);c+=sunC*6.*smoothstep(sunSize,sunSize+.00025,s)*step(.5,sunSize);
  if(stars>0.){vec2 q=rd.xy/(rd.z+1.)*210.;vec2 k=floor(q);vec2 r=h2(k);float b=pow(h1(k+5.),26.);c+=stars*b*2.6*smoothstep(.14,.0,length(fract(q)-.2-.6*r))*mix(vec3(.7,.8,1),vec3(1,.9,.8),r.x)*smoothstep(.02,.25,y);float mw=exp(-pow((rd.x*.75+rd.y*.6-.42)*3.4,2.));c+=stars*mw*vec3(.16,.15,.22)*fb(rd.xy*7.)*fb(rd.xy*19.+4.)*2.3*smoothstep(.0,.3,y);}
  if(aurora>0.&&rd.y>.01){vec3 a=vec3(0);for(int i=0;i<90;i++){float f=float(i)/90.;float hh=.9+f*f*2.4;float t=hh/(rd.y*1.1+.10);vec2 p=(rd*t).xz;vec2 w=p+vec2(fb(p*.35+seed),fb(p*.35+9.))*2.4;float band=pow(1.-abs(2.*n2(w*.42+3.)-1.),14.);float ray=.35+.65*n2(vec2(w.x*5.5+w.y*2.,1.));vec3 col=mix(vec3(.08,1.,.42),vec3(.62,.16,.95),smoothstep(.15,.95,f));a+=col*band*ray*exp(-f*2.6)*smoothstep(0.,.07,f);}c+=a*.085*aurora*smoothstep(.01,.16,rd.y);}
- if(cloud>0.&&rd.y>.004){vec2 p=rd.xz/(rd.y+.10);vec2 q=p*.75+seed*.7;q+=.35*vec2(fb(q*1.3),fb(q*1.3+7.));float d=fb(q)+.35*(fb(q*3.1)-.5);float k=smoothstep(1.-cloud,1.42-cloud,d);vec2 l=normalize(sun.xz+1e-4)*.16;float d2=fb(q+l)+.35*(fb((q+l)*3.1)-.5);float li=clamp(.55+(d-d2)*2.6,0.,1.);vec3 cc=mix(mix(hor,top,.55)*.62,sunC*1.02+hor*.18,li);cc+=sunC*pow(s,9.)*(1.-k)*1.3;c=mix(c,cc,k*smoothstep(.004,.13,rd.y)*.93);}
+ if(cloud>0.&&rd.y>.006){float tr=1.;vec3 sum=vec3(0);vec2 dir=rd.xz/(rd.y+.10);vec2 sd=normalize(sun.xz+1e-4)*.16/(sun.y+.55);float ph=.30+.55*pow(s,3.)+2.2*pow(s,24.);
+  float dz=h1(rd.xy*917.)*.8;const int N=22;for(int i=0;i<N;i++){float h=(float(i)+dz)/float(N);vec3 p=vec3(dir*(.86+.34*h),h);float d=cden(p);if(d>.004){float od=0.;for(int j=1;j<=3;j++)od+=cden(vec3(p.xy+sd*float(j)*.6,min(1.,h+float(j)*.13)));
+   float li=exp(-od*1.25)+.22*exp(-od*.32);vec3 lc=sunC*(ph*1.7+.75)*mix(.42,1.,smoothstep(.10,.40,sun.y))*li+mix(hor,top,.55+.3*(1.-h))*(.40+.55*h)*(1.+.5*stars);float a=1.-exp(-d*9./float(N)*2.4);sum+=tr*a*lc*.80;tr*=1.-a;if(tr<.02)break;}}
+  float k=smoothstep(.006,.12,rd.y);c=mix(c,c*tr+sum,k);}
  return c;}
 vec3 haze(vec3 c,vec3 ro,vec3 rd,float t){float s=max(dot(rd,sun),0.);float a=1.-exp(-t*fog);if(fogH>0.){float y0=ro.y-water,k=fogH;float z=t*rd.y*k;float q=.11*exp(-max(y0,0.)*k)*t*k*(abs(z)<1e-3?1.:(1.-exp(-z))/z);float nz=.55+.9*fb((ro+rd*t).xz*.28+seed);a=1.-(1.-a)*exp(-max(q,0.)*nz*fogH*2.2);}return mix(c,mix(fogC,sunC*.9+fogC*.25,.55*pow(s,6.)),clamp(a,0.,1.));}
 vec3 shade(vec3 ro,vec3 rd,float t,int w,float px){vec3 p=ro+rd*t;vec3 id;vec3 alb,n;float ao=1.,sp=0.,em=0.;
- if(w==2){float e=.004+.0008*t;vec3 k,m=vec3(0);for(int i=0;i<4;i++){vec3 o=i==0?vec3(1,-1,-1):i==1?vec3(-1,-1,1):i==2?vec3(-1,1,-1):vec3(1);m+=o*treeAt(p+o*e*.6,k);if(i==0)id=k;}n=normalize(m+1e-7);alb=mix(leafA,leafB,smoothstep(.2,.8,id.x))*(round_>0.?.35+1.1*n3(p*75.):.55+.75*n3(p*34.));if(round_>0.)n=normalize(n+.9*(vec3(n3(p*90.),n3(p*90.+7.),n3(p*90.+13.))-.5));ao=.35+.65*clamp(id.z,0.,1.);if(snow<water+.5||snow<p.y*.8){alb=mix(alb,vec3(.86,.9,.97),smoothstep(.12,.62,n.y+.35*n3(p*20.)-.1));}}
+ if(w==2){float e=.004+.0008*t;vec3 k,m=vec3(0);for(int i=0;i<4;i++){vec3 o=i==0?vec3(1,-1,-1):i==1?vec3(-1,-1,1):i==2?vec3(-1,1,-1):vec3(1);m+=o*treeAt(p+o*e*.6,k);if(i==0)id=k;}n=normalize(m+1e-7);alb=mix(leafA,leafB,smoothstep(.2,.8,id.x))*(round_>0.?.35+1.1*n3(p*75.):.40+.55*n3(p*34.)+.55*n3(p*140.));if(round_>0.)n=normalize(n+.9*(vec3(n3(p*90.),n3(p*90.+7.),n3(p*90.+13.))-.5));ao=.35+.65*clamp(id.z,0.,1.);if(snow<water+.5||snow<p.y*.8){alb=mix(alb,vec3(.86,.9,.97),smoothstep(.12,.62,n.y+.35*n3(p*20.)-.1));}}
  else{float e=max(.0007*t,.0012);float a=terr(p.xz,12);n=normalize(vec3(a-terr(p.xz+vec2(e,0),12),e,a-terr(p.xz+vec2(0,e),12)));
   float st=n.y;vec3 rock=mix(groundB*.55,groundB*1.15,fb(p.xz*3.+p.y*7.));rock*=.78+.4*fb(vec2(p.x*3.+p.z*2.,p.y*9.+2.*n2(p.xz*2.)));vec3 gr=mix(groundA*.62,groundA*1.2,fb(p.xz*9.))*(.75+.5*n2(p.xz*70.));alb=mix(rock,gr,smoothstep(.62,.84,st));
   if(sandy>0.){float d=p.z<13.?1.:0.;vec3 sa=vec3(.88,.77,.58)*(.86+.2*fb(p.xz*7.)+.07*n2(p.xz*160.));sa*=mix(.56,1.,smoothstep(.02,.16,p.y-water));alb=mix(alb,sa,d);}
@@ -55,7 +59,9 @@ vec3 ray(vec2 fc){vec2 uv=(fc-.5*R)/R.y;vec3 f=normalize(look-cam),r=normalize(c
   else if(wave>.10){fo=smoothstep(.86,1.12,a+.25*fb(p.xz*7.))*smoothstep(.45,.8,fb(p.xz*2.+3.))*.75;foc=sunC*.6+hor*.4;}
   wet=true;tw0=tw;ro=p+vec3(0,.004,0);rd=rf;}
  if(wet){c=mix(b0,c,fr)+spc;c=mix(c,foc,fo);c=haze(c,ro0,rd0,tw0);}return c;}
-void main(){vec3 c=vec3(0);const int A=2;for(int j=0;j<A;j++)for(int i=0;i<A;i++)c+=min(ray(gl_FragCoord.xy+(vec2(i,j)+.5)/float(A)-.5),vec3(6.));c/=float(A*A);c*=expo;c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));c=mix(c,c*c*(3.-2.*c),.28);c=mix(vec3(dot(c,vec3(.3,.6,.1))),c,1.10);c+=(h1(gl_FragCoord.xy)-.5)/255.;O=vec4(c,1);}
+// Второй проход: близость, вода и небо. По ним заставка двигает планы отдельно.
+vec3 plan(vec2 fc){vec2 uv=(fc-.5*R)/R.y;vec3 f=normalize(look-cam),r=normalize(cross(vec3(0,1,0),f)),u=cross(f,r);vec3 rd=normalize(uv.x*r+uv.y*u+fov*f);vec3 ro=cam;ro.y=max(ro.y,max(terr(ro.xz,6)+.10,water+.22));float tw=water>-50.&&rd.y<0.?(water-ro.y)/rd.y:1e5;int w;float t=hit(ro,rd,min(90.,tw),420,w);if(t>0.)return vec3(1./(1.+t*.35),0.,0.);if(tw<400.)return vec3(1./(1.+tw*.35),1.,0.);return vec3(0.,0.,1.);}
+void main(){if(pass_>.5){O=vec4(plan(gl_FragCoord.xy),1);return;}vec3 c=vec3(0);const int A=2;for(int j=0;j<A;j++)for(int i=0;i<A;i++)c+=min(ray(gl_FragCoord.xy+(vec2(i,j)+.5)/float(A)-.5),vec3(6.));c/=float(A*A);c*=expo;c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);c=pow(clamp(c,0.,1.),vec3(1./2.2));c=mix(c,c*c*(3.-2.*c),.28);c=mix(vec3(dot(c,vec3(.3,.6,.1))),c,1.10);c+=(h1(gl_FragCoord.xy)-.5)/255.;O=vec4(c,1);}
 </script><script src="scenes.js"></script><script src="draw.js"></script><script>
 const q=new URLSearchParams(location.search),W=+q.get('w'),HH=+q.get('h'),T0=performance.now(),say=t=>fetch('/log',{method:'POST',body:t});
 const C=document.getElementById('g');C.width=W;C.height=HH;const g=C.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false});
@@ -65,6 +71,11 @@ say('шейдер собран за '+Math.round(performance.now()-T0)+' мс');
 (async()=>{for(const n of q.get('n').split(',')){try{const sc=SCENES[n],v={...BASE,...sc.v};v.sun=n3(v.sun);v.R=[W,HH];
  for(const k in v){const l=g.getUniformLocation(P,k);if(!l)continue;const x=v[k];Array.isArray(x)?(x.length==2?g.uniform2f(l,...x):g.uniform3f(l,...x)):g.uniform1f(l,x)}
  g.enable(g.SCISSOR_TEST);const T=v.trees?48:90,px=new Uint8Array(4);for(let y=0;y<HH;y+=T){for(let x=0;x<W;x+=T){g.scissor(x,y,T,T);g.drawArrays(g.TRIANGLES,0,3);g.readPixels(x,y,1,1,g.RGBA,g.UNSIGNED_BYTE,px)}await rest()}
- const c=D.getContext('2d');c.setTransform(1,0,0,1,0,0);c.drawImage(C,0,0);if(sc.draw)sc.draw(c,W,HH);
+ const c=D.getContext('2d');c.setTransform(1,0,0,1,0,0);c.drawImage(C,0,0);
+ if(q.get('plan')){const base=sc.draw?c.getImageData(0,0,W,HH):null;if(sc.draw)sc.draw(c,W,HH);const top=base?c.getImageData(0,0,W,HH):null;
+  g.uniform1f(g.getUniformLocation(P,'pass_'),1);g.disable(g.SCISSOR_TEST);g.drawArrays(g.TRIANGLES,0,3);g.uniform1f(g.getUniformLocation(P,'pass_'),0);c.drawImage(C,0,0);
+  // Синий канал 128 отмечает нарисованное поверх пейзажа.
+  if(base){const m=c.getImageData(0,0,W,HH);for(let i=0;i<m.data.length;i+=4)if(Math.abs(base.data[i]-top.data[i])+Math.abs(base.data[i+1]-top.data[i+1])+Math.abs(base.data[i+2]-top.data[i+2])>24)m.data[i+2]=128;c.putImageData(m,0,0)}
+ }else if(sc.draw)sc.draw(c,W,HH);
  if(g.isContextLost()){say('ERR видеокарта сбросила '+n);break}await fetch('/'+n,{method:'POST',body:await new Promise(r=>D.toBlob(r,'image/png'))})}catch(e){say('ERR '+n+' '+e.stack)}}})();
 </script>

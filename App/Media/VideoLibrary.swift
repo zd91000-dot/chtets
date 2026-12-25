@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AVFoundation
 import MobileVLCKit
 
 @MainActor
@@ -252,6 +253,8 @@ final class VideoLibrary: ObservableObject {
         let own = source.path.hasPrefix(FileManager.default.temporaryDirectory.path) || source.path.contains("/Documents/Inbox/")
         var v = Video(id: id, title: source.deletingPathExtension().lastPathComponent, format: ext.uppercased())
         var place = source
+        // Дату файла читаем до копирования: у копии она будет сегодняшней.
+        let born = (try? source.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])).flatMap { [$0.creationDate, $0.contentModificationDate].compactMap { $0 }.min() }
         if copy {
             let target = root.appendingPathComponent(id.uuidString + "." + ext)
             try? FileManager.default.removeItem(at: target)
@@ -283,7 +286,11 @@ final class VideoLibrary: ObservableObject {
         v.width = info.width
         v.height = info.height
         v.size = ((try? FileManager.default.attributesOfItem(atPath: place.path))?[.size] as? NSNumber)?.doubleValue ?? 0
+        var shot: Date?
+        if let item = try? await AVURLAsset(url: place).load(.creationDate) { shot = try? await item.load(.dateValue) }
+        v.published = (shot ?? born).map(VideoDate.iso)
         if let t = ticket {
+            v.published = t.web?.published
             v.title = t.title
             v.author = t.artist
             v.web = t.web

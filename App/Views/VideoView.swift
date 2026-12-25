@@ -238,6 +238,7 @@ struct VideoRow: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(video.title).font(.subheadline.weight(.medium)).lineLimit(2)
                         Text(video.details).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if !video.dateText.isEmpty { Text(video.dateText).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         HStack(spacing: 6) {
                             if video.favorite { Image(systemName: "heart.fill").foregroundStyle(.tint) }
                             if video.watched { Label("Просмотрено", systemImage: "checkmark") }
