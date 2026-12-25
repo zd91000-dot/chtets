@@ -77,7 +77,8 @@ enum WebVideo {
 
     private static func sepia(_ query: [(String, String)], page: Int) async throws -> [WebVideoItem] {
         let q = query + [("start", String(page * 24)), ("count", "24"), ("nsfw", "false"), ("isLive", "false")]
-        return try peertube(await WebMusic.get(WebMusic.url("https://sepiasearch.org/api/v1/search/videos", q)))
+        let language = query.first { $0.0 == "languageOneOf[]" }?.1 ?? ""
+        return try peertube(await WebMusic.get(WebMusic.url("https://sepiasearch.org/api/v1/search/videos", q))).filter { VideoLanguage.fits($0, language) }
     }
 
     private struct TubeList: Decodable { let data: [TubeItem] }

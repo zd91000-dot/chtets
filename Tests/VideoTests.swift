@@ -364,6 +364,10 @@ final class VideoTests: XCTestCase {
         XCTAssertEqual(VideoLanguage.clause("ru"), " AND language:(rus OR Russian)")
         XCTAssertEqual(VideoLanguage.clause(""), "")
         XCTAssertEqual(VideoLanguage.title("ru"), "Русский")
+        let foreign = WebVideoItem(source: "peertube", key: "a", title: "Project Promotion [English]")
+        XCTAssertFalse(VideoLanguage.fits(foreign, "ru"))
+        XCTAssertTrue(VideoLanguage.fits(foreign, "en"))
+        XCTAssertTrue(VideoLanguage.fits(WebVideoItem(source: "peertube", key: "b", title: "KDE: история проекта"), "ru"))
         var model = TasteModel()
         XCTAssertFalse(model.categories(language: "ru") { 0.5 }.contains { !(VideoCategory.find($0)?.nasa ?? "").isEmpty })
         model.chosen = ["space"]
