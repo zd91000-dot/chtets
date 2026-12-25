@@ -36,6 +36,7 @@ final class Stress {
     private var grams: [String: Int] = [:]
     private var vocab: [String: Int] = [:]
     private var exceptions: [String: (stress: Int, yo: Int)] = [:]
+    private var corrections = Data()
     private var tried = false
 
     // MARK: Загрузка
@@ -64,6 +65,7 @@ final class Stress {
                 }
                 tensors[name] = values
             }
+            corrections = (try? Data(contentsOf: root.appendingPathComponent("corrections.txt"), options: .alwaysMapped)) ?? Data()
             header = h
         } catch { return false }
         return true
@@ -113,7 +115,7 @@ final class Stress {
             return place(word, stress: v.index, letters: Array(v.word.unicodeScalars))
         }
         if lower.contains("ё") { return word }
-        if let e = exceptions[key] {
+        if let e = Self.find(key, in: corrections) ?? exceptions[key] {
             var letters = lower
             if letters.indices.contains(e.yo) { letters[e.yo] = "ё" }
             return place(word, stress: e.stress, letters: letters)
@@ -126,6 +128,33 @@ final class Stress {
         let es = lower.indices.filter { lower[$0] == "е" }
         if yo.index > 0, yo.index <= es.count, yo.probability > 0.5, es[yo.index - 1] == place0 { letters[es[yo.index - 1]] = "ё" }
         return place(word, stress: stress.probability > 0.5 ? place0 : nil, letters: letters)
+    }
+
+    /// Поправки словарей к модели (115 тысяч слов) отсортированы, поэтому ищем делением пополам и не держим их в памяти.
+    static func find(_ word: String, in data: Data) -> (stress: Int, yo: Int)? {
+        let key = Array(word.utf8)
+        return data.withUnsafeBytes { raw -> (Int, Int)? in
+            let b = raw.bindMemory(to: UInt8.self)
+            var low = 0, high = b.count
+            while low < high {
+                var start = (low + high) / 2
+                while start > low, b[start - 1] != 10 { start -= 1 }
+                var i = 0, order = 0
+                while order == 0 {
+                    let c = start + i < b.count ? b[start + i] : 10
+                    if i == key.count { order = c == 32 ? 2 : -1 } else if c == 32 || c == 10 || c < key[i] { order = 1 } else if c > key[i] { order = -1 }
+                    i += 1
+                }
+                var end = start
+                while end < b.count, b[end] != 10 { end += 1 }
+                if order == 2 {
+                    let p = String(decoding: UnsafeBufferPointer(rebasing: b[(start + key.count + 1)..<end]), as: UTF8.self).split(separator: " ").compactMap { Int($0) }
+                    return p.count == 2 ? (p[0], p[1]) : nil
+                }
+                if order == 1 { low = min(end + 1, high) } else { high = start }
+            }
+            return nil
+        }
     }
 
     /// Возвращает слово с исходным регистром, буквами «ё» и знаком ударения.

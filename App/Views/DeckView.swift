@@ -260,6 +260,7 @@ struct MediaSettings: View {
     var body: some View {
         Form {
             OutputSection()
+            MiniBarSection()
             Section { NavigationLink("Заставка и цвета") { VisualSettings().navigationTitle("Заставка") } }
             Section("Звук") {
                 NavigationLink { EqualizerView().navigationTitle("Эквалайзер") } label: {

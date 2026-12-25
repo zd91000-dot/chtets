@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         id: vendor
-        with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh', 'scripts/mix_voices.py', 'scripts/pack_voice.py') }}" }
+        with: { path: Vendor, key: "vendor-${{ hashFiles('scripts/fetch_vendor.sh', 'scripts/mix_voices.py', 'scripts/pack_voice.py', 'scripts/make_silero.py') }}" }
       - if: steps.vendor.outputs.cache-hit != 'true'
         run: bash scripts/fetch_vendor.sh
       # Правила чтения быстрых голосов с поддержкой знака ударения.
@@ -41,7 +41,7 @@ jobs:
           rm -rf $A/Frameworks/*.framework/Headers $A/Frameworks/*.framework/Modules
           echo "::notice::Размер программы: было $((before / 1024)) МБ, стало $(du -sm $A | cut -f1) МБ. $(du -sk $A/* $A/Frameworks/* $A/Voices/* | sort -rn | head -16 | awk '{n=$2; sub(/.*BookVoice.app\//, "", n); printf "%s %d; ", n, $1/1024}')"
           test ! -e $A/Stress/ru_dict && test -f $A/Voices/espeak-ng-data/ru_dict && test -f $A/Voices/irina/model.pack && test -f $A/Nature/scenes.json
-          test -f Payload/BookVoice.app/Voices/supertonic/voice.bin && test -f Payload/BookVoice.app/Stress/model.bin && test -f Payload/BookVoice.app/Backdrops/rain.m4a && ls Payload/BookVoice.app/Frameworks
+          test -f Payload/BookVoice.app/Voices/supertonic/voice.bin && test -f Payload/BookVoice.app/Voices/silero/vocoder.onnx && test -f Payload/BookVoice.app/Stress/model.bin && test -f Payload/BookVoice.app/Backdrops/rain.m4a && ls Payload/BookVoice.app/Frameworks
           zip -9qry Chtets.ipa Payload
           echo "::notice::Файл для установки: $(du -m Chtets.ipa | cut -f1) МБ"
       - if: github.job == 'ipa'

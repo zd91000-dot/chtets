@@ -3,7 +3,7 @@ import Foundation
 /// Что нравится зрителю. Хранится только на iPhone, наружу уходят лишь обычные запросы к каталогам.
 struct TasteModel: Codable, Equatable {
     struct Link: Codable, Equatable { var video: UUID; var keys: [String]; var stage = 0 }
-    enum Reason: Equatable { case author(String), tag(String), category(String), fresh }
+    enum Reason: Codable, Equatable { case author(String), tag(String), category(String), fresh }
 
     /// Учитывать просмотры и поиск.
     var learns = true
@@ -102,9 +102,12 @@ struct TasteModel: Codable, Equatable {
     static let starters = ["films", "space", "science", "cartoons", "nature", "retro"]
 
     /// Категории для порции ленты: три любимые и одна для разнообразия.
-    func categories(_ random: () -> Double) -> [String] {
-        var pool = VideoCategory.all.map { ($0.id, weight($0.id)) }.filter { $0.1 > 0 }
-        if pool.isEmpty { pool = Self.starters.filter { weight($0) >= 0 }.map { ($0, 1) } }
+    func categories(language: String = "", _ random: () -> Double) -> [String] {
+        let all = VideoCategory.all.filter { language.isEmpty || language == "en" || $0.nasa.isEmpty }
+        // На остальных языках больше всего видео в PeerTube.
+        let starters = language.isEmpty || language == "en" ? Self.starters : all.filter { $0.tube > 0 && $0.id != "news" }.map(\.id)
+        var pool = all.map { ($0.id, weight($0.id)) }.filter { $0.1 > 0 }
+        if pool.isEmpty { pool = starters.filter { s in weight(s) >= 0 && all.contains { $0.id == s } }.map { ($0, 1) } }
         var out: [String] = []
         while out.count < 3, !pool.isEmpty {
             var left = random() * pool.reduce(0) { $0 + $1.1 }
@@ -113,7 +116,7 @@ struct TasteModel: Codable, Equatable {
             out.append(pool.remove(at: n).0)
         }
         // Новости сами не предлагаются, только если их выбрали или смотрели.
-        let rest = VideoCategory.all.map(\.id).filter { !out.contains($0) && $0 != "news" && weight($0) >= 0 }
+        let rest = all.map(\.id).filter { !out.contains($0) && $0 != "news" && weight($0) >= 0 }
         if !rest.isEmpty { out.append(rest[min(rest.count - 1, Int(random() * Double(rest.count)))]) }
         return out
     }
@@ -164,6 +167,9 @@ final class Taste: ObservableObject {
     static let shared = Taste()
     @Published var model: TasteModel { didSet { if model != oldValue { Stored.save(model, "videoTaste") } } }
 
+    /// Сколько видео начали смотреть с запуска: по этому числу лента понимает, что пора обновиться.
+    @Published var started = 0
+
     init() {
         model = Stored.load("videoTaste", fallback: TasteModel())
         model.age(to: Date())
@@ -186,11 +192,17 @@ final class Taste: ObservableObject {
 /// Лента рекомендаций. Собирается порциями из каталогов по вкусам зрителя.
 @MainActor
 final class VideoFeed: ObservableObject {
-    struct Card: Identifiable, Equatable {
+    struct Card: Codable, Identifiable, Equatable {
         let item: WebVideoItem, reason: TasteModel.Reason
         var id: String { item.id }
     }
     @Published private(set) var cards: [Card] = []
+    /// Прошлые подборки. Между ними можно ходить назад и вперёд.
+    @Published private(set) var batches: [[Card]] = []
+    @Published private(set) var index = 0
+    var canGoBack: Bool { index > 0 }
+    var canGoForward: Bool { index + 1 < batches.count }
+    private var started = 0
     @Published private(set) var loading = false
     @Published private(set) var error: String?
     @Published private(set) var finished = false
@@ -201,43 +213,88 @@ final class VideoFeed: ObservableObject {
     private var round = 0
     private var turn = 0
 
-    init(taste: Taste? = nil) { self.taste = taste ?? .shared }
+    private let keeps: Bool
 
-    func refresh(language: String) async {
+    /// keeps: помнить подборки между запусками.
+    init(taste: Taste? = nil, keeps: Bool = false) {
+        self.taste = taste ?? .shared
+        self.keeps = keeps
+        started = self.taste.started
+        guard keeps else { return }
+        batches = Stored.load("videoBatches", fallback: ["b": [[Card]]()])["b"] ?? []
+        index = max(0, batches.count - 1)
+        cards = batches.last ?? []
+        shown = Set(batches.flatMap { $0 }.map(\.id))
+    }
+
+    func back() { if canGoBack { show(index - 1) } }
+    func forward() { if canGoForward { show(index + 1) } }
+    private func show(_ n: Int) {
         turn += 1
+        loading = false
+        finished = false
+        error = nil
+        index = n
+        cards = batches[n]
+    }
+
+    /// Новая подборка встаёт в конец, прежние остаются позади.
+    private func remember(_ new: [Card], replace: Bool) {
+        if replace {
+            if !new.isEmpty { batches.append(new) }
+            if batches.count > 12 { batches.removeFirst(batches.count - 12) }
+            index = max(0, batches.count - 1)
+        } else if batches.indices.contains(index) { batches[index] = cards }
+        if keeps { Stored.save(["b": batches], "videoBatches") }
+    }
+
+    /// После просмотра предлагает новое. Возвращает true, если лента обновлялась.
+    func refreshAfterWatching(language: String, only: Bool) async -> Bool {
+        guard taste.started != started, !loading else { return false }
+        await refresh(language: language, only: only)
+        return true
+    }
+    /// Подборки на прежнем языке после смены настройки не нужны.
+    func forgetBatches() { batches = []; index = 0; cards = []; shown = []; pages = [:]; spare = [] }
+
+    func refresh(language: String, only: Bool = false) async {
+        turn += 1
+        started = taste.started
         spare = []
         // Уже показанное не повторяем, пока есть что предложить.
         if finished || shown.count > 400 { shown = []; pages = [:] }
         finished = false
-        await load(language, replace: true)
-        await retry(language, replace: true)
+        await load(language, only, replace: true)
+        await retry(language, only, replace: true)
     }
-    func more(language: String) async {
+    func more(language: String, only: Bool = false) async {
         guard !loading, !finished else { return }
-        await load(language, replace: false)
-        await retry(language, replace: false)
+        await load(language, only, replace: false)
+        await retry(language, only, replace: false)
     }
     /// Если порция оказалась пустой, пробует другие темы.
-    private func retry(_ language: String, replace: Bool) async {
+    private func retry(_ language: String, _ only: Bool, replace: Bool) async {
         let mine = turn
-        for _ in 0..<2 where finished && mine == turn && !Task.isCancelled {
+        for _ in 0..<(only ? 4 : 2) where finished && mine == turn && !Task.isCancelled {
             finished = false
-            await load(language, replace: replace)
+            await load(language, only, replace: replace)
         }
     }
-    func remove(_ id: String) { cards.removeAll { $0.id == id } }
-    func removeAuthor(_ name: String) { cards.removeAll { $0.item.author == name } }
+    func remove(_ id: String) { cards.removeAll { $0.id == id }; remember([], replace: false) }
+    func removeAuthor(_ name: String) { cards.removeAll { $0.item.author == name }; remember([], replace: false) }
 
     private func page(_ key: String) -> Int { let p = pages[key] ?? 0; pages[key] = p + 1; return p }
 
-    private func load(_ language: String, replace: Bool) async {
+    private func load(_ language: String, _ only: Bool, replace: Bool) async {
         let mine = turn
         loading = true
         error = nil
         let model = taste.model
+        let strict = only ? language : ""
         let sort: VideoSort = round % 3 == 2 ? .new : .popular
         let topics = model.top("t:", 12), authors = model.top("a:", 6, over: 3)
-        let categories = model.categories { Double.random(in: 0..<1) }.map { ($0, page("c:\($0):\(sort)")) }
+        // Разделы, где нет видео на нужном языке, не занимают место в подборке.
+        let categories = model.categories(language: strict) { Double.random(in: 0..<1) }.map { ($0, page("c:\($0):\(sort)")) }
         // Две темы и один автор за порцию, по кругу.
         var words: [(String, Int)] = []
         if !topics.isEmpty {
@@ -250,16 +307,16 @@ final class VideoFeed: ObservableObject {
             for (id, p) in categories {
                 group.addTask {
                     guard let first = try? await WebVideo.shelf(id, sort: sort, language: language, page: p) else { return nil }
-                    if !first.isEmpty || language.isEmpty { return first }
-                    // На русском в этой теме больше ничего нет.
+                    if !first.isEmpty || language.isEmpty || only { return first }
+                    // На нужном языке в этой теме больше ничего нет.
                     return try? await WebVideo.shelf(id, sort: sort, language: "", page: p)
                 }
             }
             for (w, p) in words {
-                group.addTask { try? await WebVideo.search(.peertube, w, page: p) }
-                group.addTask { try? await WebVideo.search(.archive, w, page: p) }
+                group.addTask { try? await WebVideo.search(.peertube, w, language: strict, page: p) }
+                group.addTask { try? await WebVideo.search(.archive, w, language: strict, page: p) }
             }
-            if let author { group.addTask { try? await WebVideo.search(.peertube, author, page: 0).filter { $0.author == author } } }
+            if let author { group.addTask { try? await WebVideo.search(.peertube, author, language: strict, page: 0).filter { $0.author == author } } }
             for await list in group { if let list { answered += 1; found += list } }
         }
         guard mine == turn else { return }
@@ -272,6 +329,7 @@ final class VideoFeed: ObservableObject {
         let new = picked.map { Card(item: $0, reason: taste.model.score($0).reason) }
         if answered == 0 { error = "Каталоги не отвечают. Проверьте интернет." }
         else if new.isEmpty { finished = true }
-        if replace { if !new.isEmpty || answered > 0 { cards = new } } else { cards += new }
+        if replace { if !new.isEmpty || answered > 0 && batches.isEmpty { cards = new } } else { cards += new }
+        remember(new, replace: replace)
     }
 }

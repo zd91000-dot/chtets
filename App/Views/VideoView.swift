@@ -22,7 +22,7 @@ struct VideoView: View {
     @EnvironmentObject private var cinema: Cinema
     @EnvironmentObject private var router: Router
     @StateObject private var web = VideoSearch()
-    @StateObject private var feed = VideoFeed()
+    @StateObject private var feed = VideoFeed(keeps: true)
     @State private var section = 0
     @State private var query = ""
     @State private var picking = false
@@ -32,6 +32,7 @@ struct VideoView: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var loadingPhotos = false
     @State private var settings = false
+    @State private var clearing = false
 
     private var hint: String { section > 2 ? "Фильм, тема или ссылка" : "Название видео" }
 
@@ -49,13 +50,13 @@ struct VideoView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("Раздел", selection: $section) {
-                    Text("Мои").tag(0); Text("Лента").tag(4); Text("Онлайн").tag(3); Image(systemName: "heart").accessibilityLabel("Избранное").tag(1); Image(systemName: "clock").accessibilityLabel("Недавние").tag(2)
+                    Text("Мои").tag(0); Text("Лента").tag(4); Text("Онлайн").tag(3); Image(systemName: "heart").accessibilityLabel("Избранное").tag(1); Image(systemName: "clock").accessibilityLabel("История").tag(2)
                 }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
                 progress
                 content
             }
-            .navigationTitle([1: "Избранное", 2: "Недавние"][section] ?? "Видео")
+            .navigationTitle([1: "Избранное", 2: "История"][section] ?? "Видео")
             .searchable(text: $query, prompt: hint)
             .autocorrectionDisabled()
             .toolbar { toolbar }
@@ -111,14 +112,38 @@ struct VideoView: View {
         .listStyle(.plain)
     }
 
+    /// История по дням: сегодня, вчера, раньше.
+    private var days: [(title: String, videos: [Video])] {
+        let found = query.isEmpty ? videos.recent : videos.recent.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.author.localizedCaseInsensitiveContains(query) }
+        var out: [(title: String, videos: [Video])] = []
+        for v in found {
+            let title: String
+            if let d = v.seenAt {
+                if Calendar.current.isDateInToday(d) { title = "Сегодня" } else if Calendar.current.isDateInYesterday(d) { title = "Вчера" }
+                else { title = d.formatted(Date.FormatStyle(locale: Locale(identifier: "ru_RU")).day().month(.wide).year()) }
+            } else { title = "Раньше" }
+            if let n = out.firstIndex(where: { $0.title == title }) { out[n].videos.append(v) } else { out.append((title, [v])) }
+        }
+        return out
+    }
+
     private var recents: some View {
         List {
-            ForEach(videos.recent) { VideoRow(video: $0, list: [$0]) }
-                .onDelete { set in for id in set.map({ videos.recent[$0].id }) { videos.forget(id) } }
-            if videos.recent.isEmpty { Text("Здесь появится то, что вы смотрели, вместе с местом остановки.").foregroundStyle(.secondary).listRowSeparator(.hidden) }
-            else { Button("Очистить список") { videos.clearRecent() } }
+            ForEach(days, id: \.title) { day in
+                Section(day.title) {
+                    ForEach(day.videos) { VideoRow(video: $0, list: [$0]) }
+                        .onDelete { set in for id in set.map({ day.videos[$0].id }) { videos.forget(id) } }
+                }
+            }
+            if days.isEmpty {
+                Text(!query.isEmpty ? "Ничего не найдено." : cinema.prefs.keepHistory ? "Здесь появится то, что вы смотрели, вместе с местом остановки." : "История выключена в настройках видео.")
+                    .foregroundStyle(.secondary).listRowSeparator(.hidden)
+            } else if query.isEmpty { Button("Очистить историю", role: .destructive) { clearing = true } }
         }
         .listStyle(.plain)
+        .confirmationDialog("Удалить всю историю просмотров?", isPresented: $clearing, titleVisibility: .visible) {
+            Button("Очистить", role: .destructive) { videos.clearRecent() }
+        }
     }
 
     private var empty: some View {

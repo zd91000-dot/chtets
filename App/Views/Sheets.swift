@@ -138,7 +138,7 @@ final class VoicePreview: ObservableObject {
         stop()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
-        let text = v.language == "ru" ? "Старый дом стоял на краю деревни. Неужели вы всё-таки приехали? — тихо спросила она."
+        let text = v.language == "ru" ? "Был поздний вечер 1812 года. Неужели вы всё-таки приехали? Какая радость! Проходите же скорее, на улице холодно…"
                                       : "Hello! This is how I will read your books."
         active = v.id
         task = Task {
@@ -150,7 +150,7 @@ final class VoicePreview: ObservableObject {
                 synth.speak(u)
                 repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while synth.isSpeaking && !Task.isCancelled
             } else if let b = await NeuralTTS.shared.synthesize(text, voice: String(v.id.dropFirst(7)), language: v.language, speed: prefs.speed, pause: 0.2,
-                                                                stress: prefs.stress),
+                                                                stress: prefs.stress, style: prefs.style),
                       !Task.isCancelled {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("preview.caf")
                 try? FileManager.default.removeItem(at: url)
@@ -199,8 +199,10 @@ struct VoicePicker: View {
         let selected = settings.voice(for: language)
         return List {
                 if language == "ru" {
-                    Section { StressToggle() } footer: { Text("Помогает живым, выразительным и быстрым голосам. Голоса iPhone ставят ударения сами.") }
+                    Section { StressToggle() } footer: { Text("Помогает дикторам, живым и быстрым голосам. Голоса iPhone ставят ударения сами.") }
                 }
+                section("Дикторы: лучшая русская речь, без интернета", all.filter { $0.detail.hasPrefix("Диктор") }, selected)
+                if language == "ru" { ExpressionFields() }
                 section("С выражением, работают без интернета", all.filter { $0.detail.hasPrefix("Выразительный") }, selected)
                 section("Живые голоса, работают без интернета", all.filter { $0.detail.hasPrefix("Живой") }, selected)
                 section("Быстрые голоса", all.filter { $0.detail.hasPrefix("Быстрый") }, selected)
@@ -260,6 +262,7 @@ struct VoiceHelp: View {
                 Label("Вернитесь сюда: голос появится в списке.", systemImage: "4.circle")
             }
             Section { Text("Голоса Siri Apple не открывает для других приложений.").foregroundStyle(.secondary) }
+            Section("О голосах") { Text("Дикторы: Silero Models v5 (CC BY-NC-SA 4.0, только для некоммерческого использования). Живые голоса: Supertonic 3. Быстрые голоса: Piper. Ударения: Silero Stress и словарь RuVoice TTS (CC BY-NC-SA 4.0).").font(.footnote).foregroundStyle(.secondary) }
         }
         .navigationTitle("Ещё голоса")
         .navigationBarTitleDisplayMode(.inline)
@@ -385,6 +388,32 @@ struct BackdropFields: View {
     }
 }
 
+/// Настройки интонации дикторов.
+struct ExpressionFields: View {
+    @EnvironmentObject private var settings: AppSettings
+    @EnvironmentObject private var player: Player
+
+    private var title: String {
+        switch settings.prefs.expression {
+        case ..<0.95: return "спокойная"
+        case ..<1.1: return "обычная"
+        case ..<1.3: return "живая"
+        default: return "яркая"
+        }
+    }
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading) {
+                Text("Выразительность: \(title)")
+                Slider(value: $settings.prefs.expression, in: 0.7...1.5, step: 0.05) { editing in if !editing { player.reloadVoice() } }
+                    .accessibilityLabel("Выразительность").accessibilityValue(title)
+            }
+            Toggle("Выделять реплики героев", isOn: Binding(get: { settings.prefs.dialogue }, set: { settings.prefs.dialogue = $0; player.reloadVoice() }))
+        } header: { Text("Интонация дикторов") } footer: { Text("В диалогах слова героев звучат чуть выше, а слова автора ниже и быстрее.") }
+    }
+}
+
 struct StressToggle: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var player: Player
@@ -449,6 +478,7 @@ struct SettingsView: View {
                         BackdropFields().navigationTitle("Фон при чтении").navigationBarTitleDisplayMode(.inline)
                     }
                 }
+                MiniBarSection()
                 Section {
                     ForEach(settings.prefs.rules) { r in Text("\(r.from) → \(r.to)") }
                         .onDelete { settings.prefs.rules.remove(atOffsets: $0) }

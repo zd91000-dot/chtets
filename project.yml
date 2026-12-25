@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "2.8"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "2.9"
+    CURRENT_PROJECT_VERSION: "13"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   BookVoice:
@@ -32,6 +32,8 @@ targets:
     dependencies:
       - framework: Vendor/sherpa-onnx.xcframework
         embed: true
+      - framework: Vendor/onnxruntime.xcframework
+        embed: false
       - framework: Vendor/MobileVLCKit.xcframework
         embed: true
     settings:
@@ -39,6 +41,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.chtets.reader
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: App/Speech/OrtBridge.h
+        OTHER_LDFLAGS: ["$(inherited)", "-lc++", "-framework", "CoreML", "-framework", "Accelerate"]
     info:
       path: App/Info.plist
       properties:

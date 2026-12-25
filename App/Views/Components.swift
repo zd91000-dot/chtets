@@ -56,6 +56,7 @@ struct CoverView: View {
 struct MiniPlayer: View {
     @EnvironmentObject private var player: Player
     let open: () -> Void
+    var close: () -> Void = {}
 
     var body: some View {
         if let book = player.book {
@@ -77,6 +78,8 @@ struct MiniPlayer: View {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(player.isPlaying ? "Пауза" : "Слушать")
+                Button(action: close) { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(width: 30, height: 44) }
+                    .accessibilityLabel("Убрать полоску")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

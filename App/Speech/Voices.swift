@@ -13,6 +13,15 @@ struct VoiceOption: Identifiable, Equatable {
 enum VoiceCatalog {
     struct Neural { let key, name, detail: String }
 
+    /// Дикторы Silero: пять исходных и четыре смешанных (см. scripts/make_silero.py). Только русский язык.
+    static let pro: [Neural] = [
+        .init(key: "pro2", name: "Оксана", detail: "женский, самая живая интонация"), .init(key: "pro3", name: "Евгений", detail: "мужской, спокойный"),
+        .init(key: "pro4", name: "Инна", detail: "женский, ровный"), .init(key: "pro0", name: "Айдар", detail: "мужской, выразительный"),
+        .init(key: "pro1", name: "Майя", detail: "женский, мягкий"), .init(key: "pro8", name: "Тимофей", detail: "мужской, живой"),
+        .init(key: "pro5", name: "Лада", detail: "женский, живой"), .init(key: "pro6", name: "Арина", detail: "женский, тёплый"),
+        .init(key: "pro7", name: "Злата", detail: "женский, звонкий")
+    ]
+
     /// Голоса Supertonic. Номера 10-31 получены из исходных десяти (см. scripts/mix_voices.py).
     static let live: [Neural] = {
         let women = ["Анна", "Елена", "Мария", "Ольга", "Софья", "Татьяна", "Наталья", "Вера", "Юлия", "Дарья"]
@@ -43,13 +52,20 @@ enum VoiceCatalog {
     static var folder: URL? { Bundle.main.url(forResource: "Voices", withExtension: nil) }
 
     private static func label(_ key: String) -> String {
+        if proNumber(key) != nil { return "Диктор, " }
         guard let n = liveNumber(key) else { return "Быстрый голос, " }
         return n >= 20 || [1, 2, 5].contains(n) ? "Выразительный голос, " : "Живой голос, "
     }
 
     static func liveNumber(_ key: String) -> Int32? { key.hasPrefix("st") ? Int32(key.dropFirst(2)) : nil }
 
+    static func proNumber(_ key: String) -> Int? { key.hasPrefix("pro") ? Int(key.dropFirst(3)) : nil }
+
     static func modelFolder(_ key: String) -> URL? {
+        if proNumber(key) != nil {
+            guard let f = folder?.appendingPathComponent("silero"), FileManager.default.fileExists(atPath: f.appendingPathComponent("vocoder.onnx").path) else { return nil }
+            return f
+        }
         let isLive = liveNumber(key) != nil
         guard let f = folder?.appendingPathComponent(isLive ? "supertonic" : key),
               FileManager.default.fileExists(atPath: f.appendingPathComponent(isLive ? "voice.bin" : "model.pack").path) else { return nil }
@@ -58,7 +74,7 @@ enum VoiceCatalog {
 
     static func neural(for language: String) -> [VoiceOption] {
         let first = liveLanguages.contains(language) ? live + expressive : []
-        return (first + (language == "ru" ? fast : [])).filter { modelFolder($0.key) != nil }.map {
+        return ((language == "ru" ? pro : []) + first + (language == "ru" ? fast : [])).filter { modelFolder($0.key) != nil }.map {
             VoiceOption(id: "neural:" + $0.key, name: $0.name, language: language,
                         detail: label($0.key) + $0.detail, kind: .neural, rank: 10)
         }
@@ -94,7 +110,7 @@ enum VoiceCatalog {
     }
 
     static func name(_ id: String) -> String {
-        if id.hasPrefix("neural:") { return (live + expressive + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
+        if id.hasPrefix("neural:") { return (pro + live + expressive + fast).first { "neural:" + $0.key == id }?.name ?? "Голос" }
         return AVSpeechSynthesisVoice(identifier: id)?.name ?? "Голос"
     }
 }

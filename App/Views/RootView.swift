@@ -6,11 +6,14 @@ final class Router: ObservableObject {
     @Published var reader = false
     @Published var deck = false
     @Published var cinema = false
+    /// Полоски, которые убрали крестиком: номер вкладки, откуда звук.
+    @Published var hiddenBars: Set<Int> = []
 }
 
 struct RootView: View {
     @EnvironmentObject private var router: Router
     @EnvironmentObject private var deck: Deck
+    @EnvironmentObject private var player: Player
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -19,6 +22,10 @@ struct RootView: View {
             MusicView().tabItem { Label("Музыка", systemImage: "music.note") }.tag(1)
             VideoView().tabItem { Label("Видео", systemImage: "play.rectangle") }.tag(3)
         }
+        // Новая станция или новое включение возвращает полоску.
+        .onChange(of: deck.station?.id) { _ in router.hiddenBars.remove(2) }
+        .onChange(of: deck.isActive) { if $0 { router.hiddenBars.subtract([1, 2]) } }
+        .onChange(of: player.isPlaying) { if $0 { router.hiddenBars.remove(0) } }
         .fullScreenCover(isPresented: $router.reader) { ReaderView() }
         .sheet(isPresented: $router.deck) { DeckView() }
         .fullScreenCover(isPresented: $router.cinema) { CinemaView() }
@@ -48,14 +55,48 @@ struct NowBar: View {
     @ObservedObject private var hub = AudioHub.shared
 
     var body: some View {
-        if deck.item != nil, hub.kind == .deck || player.book == nil { DeckBar { router.deck = true } }
-        else { MiniPlayer { router.reader = true } }
+        if Self.visible(home: home, tab: router.tab, mode: deck.prefs.miniBar, hidden: router.hiddenBars) {
+            Group {
+                if home == 0 { MiniPlayer(open: { router.reader = true }, close: close) } else { DeckBar(open: { router.deck = true }, close: close) }
+            }
+            .gesture(DragGesture(minimumDistance: 20).onEnded { if $0.translation.height > 24 { close() } })
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// Вкладка, с которой идёт звук: 0 книги, 1 музыка, 2 радио.
+    private var home: Int { deck.item != nil && (hub.kind == .deck || player.book == nil) ? (deck.station != nil ? 2 : 1) : 0 }
+
+    static func visible(home: Int, tab: Int, mode: String, hidden: Set<Int>) -> Bool {
+        if hidden.contains(home) { return false }
+        return mode == "always" || mode == "own" && home == tab
+    }
+
+    /// На своей вкладке крестик всегда останавливает звук: иначе управлять им было бы неоткуда.
+    private func close() {
+        if deck.prefs.miniClose == "stop" || router.tab == home { if home == 0 { player.pause() } else { deck.pause() } }
+        withAnimation(.easeOut(duration: 0.2)) { _ = router.hiddenBars.insert(home) }
+    }
+}
+
+/// Настройка полоски с тем, что играет.
+struct MiniBarSection: View {
+    @EnvironmentObject private var deck: Deck
+    @EnvironmentObject private var router: Router
+    var body: some View {
+        Section {
+            Picker("Показывать", selection: Binding(get: { deck.prefs.miniBar }, set: { deck.prefs.miniBar = $0; router.hiddenBars = [] })) {
+                Text("На всех вкладках").tag("always"); Text("Только на своей").tag("own"); Text("Не показывать").tag("never")
+            }
+            Picker("Крестик", selection: $deck.prefs.miniClose) { Text("Убирает полоску").tag("hide"); Text("Останавливает звук").tag("stop") }
+        } header: { Text("Свёрнутый плеер") } footer: { Text("Это полоска внизу с радио, музыкой или книгой. Её можно убрать крестиком или движением вниз, она вернётся при новом включении. «Только на своей»: радио видно на вкладке «Радио», а на видео не мешает.") }
     }
 }
 
 struct DeckBar: View {
     @EnvironmentObject private var deck: Deck
     let open: () -> Void
+    var close: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 12) {
@@ -81,6 +122,8 @@ struct DeckBar: View {
             .accessibilityLabel(deck.isActive ? "Пауза" : "Слушать")
             Button { deck.next() } label: { Image(systemName: "forward.fill").font(.title3).frame(width: 40, height: 44) }
                 .accessibilityLabel("Дальше")
+            Button(action: close) { Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(width: 30, height: 44) }
+                .accessibilityLabel("Убрать полоску")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

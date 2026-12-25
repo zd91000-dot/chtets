@@ -294,7 +294,7 @@ final class SpeechTests: XCTestCase {
                 first.append(try await say(one, "irina"))
                 second.append(try await say(two, "irina"))
             }
-            for voice in ["irina", "st2"] {
+            for voice in ["irina", "st2", "pro4"] {
                 func lean(_ word: String) async throws -> Double {
                     var sum = 0.0
                     for _ in 0..<2 {
@@ -311,9 +311,9 @@ final class SpeechTests: XCTestCase {
     }
 
     func testVoices() async throws {
-        XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 36)
+        XCTAssertEqual(VoiceCatalog.neural(for: "ru").count, 45)
         XCTAssertEqual(Set((VoiceCatalog.live + VoiceCatalog.expressive).map(\.key)).count, 32)
-        for (key, lang) in [("st0", "ru"), ("st7", "ru"), ("st10", "ru"), ("st20", "ru"), ("st31", "ru"), ("st5", "en"), ("irina", "ru"), ("dmitri", "ru"), ("ruslan", "ru"), ("denis", "ru")] {
+        for (key, lang) in (0..<9).map({ ("pro\($0)", "ru") }) + [("st0", "ru"), ("st7", "ru"), ("st10", "ru"), ("st20", "ru"), ("st31", "ru"), ("st5", "en"), ("irina", "ru"), ("dmitri", "ru"), ("ruslan", "ru"), ("denis", "ru")] {
             let text = lang == "ru" ? "Добрый вечер, это проверка голоса." : "Good evening, this is a voice test."
             let made = await NeuralTTS.shared.synthesize(text, voice: key, language: lang, speed: 1, pause: 0)
             let b = try XCTUnwrap(made, key)
@@ -331,6 +331,38 @@ final class SpeechTests: XCTestCase {
         }
         let normal = await length(1), slow = await length(0.3), fast = await length(2)
         XCTAssertEqual(slow / normal, 1 / 0.3, accuracy: 0.5)
+        XCTAssertEqual(fast / normal, 0.5, accuracy: 0.1)
+    }
+
+    func testRussianText() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reading", withExtension: "json"))
+        for p in try JSONDecoder().decode([[String]].self, from: Data(contentsOf: url)) { XCTAssertEqual(RussianText.expand(p[0]), p[1]) }
+        XCTAssertEqual(RussianText.expand("New York Times", latin: true), "нью йорк таймс")
+    }
+
+    func testStressDictionary() {
+        XCTAssertEqual(Array(Stress.shared.apply("абелий").unicodeScalars), Array("абе\u{301}лий".unicodeScalars))
+        XCTAssertNil(Stress.find("абырвалг", in: Data("аббат 3 -1\nяма 0 -1\n".utf8)))
+        XCTAssertEqual(Stress.find("яма", in: Data("аббат 3 -1\nяма 0 -1\n".utf8))?.stress, 0)
+    }
+
+    func testSentenceKinds() {
+        for (t, k) in [("Он пришёл.", 0), ("Где ты был?", 1), ("Ты придёшь?", 2), ("Чай или кофе?", 3), ("Ты придёшь, правда?", 4), ("Какая радость!", 5), ("Что?!", 1)] {
+            XCTAssertEqual(Silero.kind(t.lowercased()), Int64(k), t)
+        }
+        XCTAssertEqual(Silero.spelled("Кто-то (это он) пришёл"), "кт+о-то, это +он, приш+ёл.")
+        let talk = Silero.encode("— Привет, — сказал он.")
+        XCTAssertGreaterThan(talk?.pitch.first ?? 0, 1)
+        XCTAssertLessThan(talk?.pitch.last ?? 2, 1)
+    }
+
+    func testDictorSpeed() async throws {
+        func length(_ speed: Double) async -> Double {
+            let b = await NeuralTTS.shared.synthesize("Старый дом стоял на самом краю деревни.", voice: "pro2", speed: speed, pause: 0)
+            return Double(b?.frameLength ?? 0) / (b?.format.sampleRate ?? 1)
+        }
+        let normal = await length(1), slow = await length(0.5), fast = await length(2)
+        XCTAssertEqual(slow / normal, 2, accuracy: 0.3)
         XCTAssertEqual(fast / normal, 0.5, accuracy: 0.1)
     }
 

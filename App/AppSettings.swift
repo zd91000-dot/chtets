@@ -58,6 +58,10 @@ struct Prefs: Codable, Equatable {
     var sort = "recent"
     /// Расставлять ударения для нейроголосов.
     var stress = true
+    /// Размах интонации дикторов и разные голоса героя и автора.
+    var expression = 1.15
+    var dialogue = true
+    var style: Silero.Style { .init(expression: expression, dialogue: dialogue) }
     var backdropOn = false
     var backdrop = "piano"
     var backdropVolume = 0.35

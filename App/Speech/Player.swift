@@ -270,7 +270,7 @@ final class Player: NSObject, ObservableObject, AudioSource {
                 guard SpokenText.isSpeakable(text) else { continue }
                 let buffer = await NeuralTTS.shared.synthesize(text, voice: key, language: self.language, speed: speed,
                                                                pause: s.endsParagraph ? 0.45 : 0.2,
-                                                               stress: self.settings.prefs.stress, knowsYo: self.knowsYo)
+                                                               stress: self.settings.prefs.stress, knowsYo: self.knowsYo, style: self.settings.prefs.style)
                 guard self.session == token else { return }
                 guard let buffer else {
                     failures += 1

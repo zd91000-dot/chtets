@@ -360,6 +360,56 @@ final class VideoTests: XCTestCase {
         XCTAssertEqual(Set(feed.cards.map(\.id)).count, feed.cards.count)
     }
 
+    func testLanguageFilter() {
+        XCTAssertEqual(VideoLanguage.clause("ru"), " AND language:(rus OR Russian)")
+        XCTAssertEqual(VideoLanguage.clause(""), "")
+        XCTAssertEqual(VideoLanguage.title("ru"), "Русский")
+        var model = TasteModel()
+        XCTAssertFalse(model.categories(language: "ru") { 0.5 }.contains { !(VideoCategory.find($0)?.nasa ?? "").isEmpty })
+        model.chosen = ["space"]
+        XCTAssertFalse(model.categories(language: "ru") { 0 }.contains("space"))
+        XCTAssertTrue(model.categories { 0 }.contains("space"))
+    }
+
+    func testMiniBar() {
+        XCTAssertTrue(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: []))
+        XCTAssertFalse(NowBar.visible(home: 2, tab: 3, mode: "always", hidden: [2]))
+        XCTAssertFalse(NowBar.visible(home: 2, tab: 3, mode: "own", hidden: []))
+        XCTAssertTrue(NowBar.visible(home: 2, tab: 2, mode: "own", hidden: []))
+        XCTAssertFalse(NowBar.visible(home: 2, tab: 2, mode: "never", hidden: []))
+    }
+
+    /// Только русский язык, подборки вперёд и назад, обновление после просмотра.
+    func testLiveFeedInOneLanguage() async throws {
+        executionTimeAllowance = 300
+        let taste = Taste()
+        let saved = taste.model
+        defer { taste.model = saved }
+        taste.model = TasteModel(chosen: ["science", "travel"])
+        let feed = VideoFeed(taste: taste)
+        await feed.refresh(language: "ru", only: true)
+        let first = feed.cards.map(\.id)
+        print("WEB лента только на русском: \(first.count); " + feed.cards.prefix(4).map(\.item.title).joined(separator: " | "))
+        try XCTSkipIf(first.isEmpty && feed.error != nil, "Каталоги недоступны со сборочной машины")
+        XCTAssertGreaterThan(first.count, 5)
+        XCTAssertFalse(feed.canGoBack)
+        let idle = await feed.refreshAfterWatching(language: "ru", only: true)
+        XCTAssertFalse(idle)
+        taste.started += 1
+        let changed = await feed.refreshAfterWatching(language: "ru", only: true)
+        XCTAssertTrue(changed)
+        let second = feed.cards.map(\.id)
+        try XCTSkipIf(second == first && feed.error != nil, "Каталоги перестали отвечать")
+        XCTAssertTrue(Set(first).isDisjoint(with: second))
+        feed.back()
+        XCTAssertEqual(feed.cards.map(\.id), first)
+        XCTAssertTrue(feed.canGoForward)
+        feed.forward()
+        XCTAssertEqual(feed.cards.map(\.id), second)
+        let films = try await WebVideo.search(.archive, "film", language: "ru", page: 0)
+        print("WEB архив на русском: \(films.count)")
+    }
+
     /// Настоящие каталоги: поиск и просмотр первых найденных видео.
     func testLiveVideoCatalogs() async throws {
         executionTimeAllowance = 540

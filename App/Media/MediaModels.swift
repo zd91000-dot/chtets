@@ -110,4 +110,8 @@ struct MediaPrefs: Codable, Equatable {
     var radioCountry = "RU"
     var radioOrder = "clickcount"
     var radioMinBitrate = 0
+    /// Где показывать полоску с тем, что играет: always везде, own только на своей вкладке, never нигде.
+    var miniBar = "always"
+    /// Что делает крестик на полоске: hide убирает, а звук остаётся, stop ещё и останавливает.
+    var miniClose = "hide"
 }

@@ -54,6 +54,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         didSet {
             guard prefs != oldValue else { return }
             Stored.save(prefs, "videoPrefs")
+            library.keepsHistory = prefs.keepHistory
             if prefs.engine != oldValue.engine { if isActive { begin(at: time) } else { started = false } }
             else { applyPicture() }
         }
@@ -95,6 +96,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         prefs = p
         vlc = Cinema.makePlayer(p)
         super.init()
+        library.keepsHistory = p.keepHistory
         screen.backgroundColor = .black
         screen.isUserInteractionEnabled = false
         network.pathUpdateHandler = { [weak self] path in
@@ -182,7 +184,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
             guard let link = URL(string: variant?.url ?? video.web?.stream ?? "") else { fail("Неверный адрес видео."); return }
             media = VLCMedia(url: link)
             media.addOption(":network-caching=\(Int(prefs.buffer * 1000))")
-            media.addOption(":http-user-agent=Tembr/2.8")
+            media.addOption(":http-user-agent=Tembr/2.9")
             if variant?.isAdaptive == true, prefs.quality > 0 { media.addOption(":adaptive-maxheight=\(prefs.quality)") }
         } else {
             guard let file = library.url(video) else { fail("Файл «\(video.title)» не найден. Возможно, его переместили или удалили."); return }

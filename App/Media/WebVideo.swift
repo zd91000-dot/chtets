@@ -32,14 +32,15 @@ struct WebVideoItem: Codable, Identifiable, Equatable, Hashable {
 
 /// Открытые видеокаталоги. Наружу уходит только текст поиска.
 enum WebVideo {
-    static func search(_ source: VideoSource, _ text: String, page: Int) async throws -> [WebVideoItem] {
+    static func search(_ source: VideoSource, _ text: String, language: String = "", page: Int) async throws -> [WebVideoItem] {
         switch source {
-        case .peertube: return try await sepia([("search", text), ("sort", "-match")], page: page)
+        case .peertube: return try await sepia([("search", text), ("sort", "-match")] + (language.isEmpty ? [] : [("languageOneOf[]", language)]), page: page)
         case .archive:
             let clean = WebMusic.words(text)
             guard !clean.isEmpty else { return [] }
-            return try await archive("(title:(\(clean)) OR subject:(\(clean)) OR creator:(\(clean)))", page: page)
+            return try await archive("(title:(\(clean)) OR subject:(\(clean)) OR creator:(\(clean)))" + VideoLanguage.clause(language), page: page)
         case .nasa:
+            guard language.isEmpty || language == "en" else { return [] }
             let u = WebMusic.url("https://images-api.nasa.gov/search", [("q", text), ("media_type", "video"), ("page_size", "30"), ("page", String(page + 1))])
             return try nasa(await WebMusic.get(u))
         }
@@ -51,11 +52,12 @@ enum WebVideo {
         var list: [WebVideoItem]
         if c.tube > 0 { list = try await sepia(tubeQuery(c.tube, order, language), page: page) }
         else if !c.nasa.isEmpty {
+            guard language.isEmpty || language == "en" else { return [] }
             var q = [("q", c.nasa), ("media_type", "video"), ("page_size", "30"), ("page", String(page + 1))]
             if order == .new { q.append(("year_start", String(Calendar.current.component(.year, from: Date()) - 2))) }
             list = try nasa(await WebMusic.get(WebMusic.url("https://images-api.nasa.gov/search", q)))
             if order == .new { list.sort { $0.published > $1.published } }
-        } else { list = try await archive(c.archive, sort: order, page: page) }
+        } else { list = try await archive("(" + c.archive + ")" + VideoLanguage.clause(language), sort: order, page: page) }
         for i in list.indices { list[i].category = id }
         return list
     }

@@ -9,33 +9,58 @@ struct VideoFeedView: View {
     @State private var interests = false
 
     private var language: String { cinema.prefs.webLanguage }
+    private var only: Bool { cinema.prefs.onlyLanguage && !language.isEmpty }
 
     var body: some View {
+        ScrollViewReader { scroll in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                if taste.model.isEmpty { welcome } else {
-                    Button { interests = true } label: { Label("Мои интересы", systemImage: "slider.horizontal.3") }.buttonStyle(.bordered)
-                }
+                controls.id("top")
+                if taste.model.isEmpty { welcome }
                 ForEach(feed.cards) { c in
-                    card(c).onAppear { if c.id == feed.cards.last?.id { Task { await feed.more(language: language) } } }
+                    card(c).onAppear { if c.id == feed.cards.last?.id { Task { await feed.more(language: language, only: only) } } }
                 }
                 footer
             }
             .padding(.horizontal).padding(.vertical, 10)
         }
-        .refreshable { await feed.refresh(language: language) }
+        .onChange(of: feed.index) { _ in withAnimation { scroll.scrollTo("top", anchor: .top) } }
+        .onChange(of: feed.cards.first?.id) { _ in withAnimation { scroll.scrollTo("top", anchor: .top) } }
+        }
+        .refreshable { await feed.refresh(language: language, only: only) }
+        .onChange(of: "\(language)|\(only)") { _ in feed.forgetBatches(); reload() }
         // Отдельная задача: уход с вкладки не должен обрывать загрузку на полпути.
         .onAppear {
-            if feed.cards.isEmpty, !feed.loading { reload() }
+            if feed.cards.isEmpty, !feed.loading { reload() } else { afterWatching() }
             if ProcessInfo.processInfo.arguments.contains("-videoInterests") { interests = true }
         }
+        .onChange(of: opened) { if $0 == nil { afterWatching() } }
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened { WebVideoPage(item: opened) }
         }
         .sheet(isPresented: $interests, onDismiss: reload) { NavigationStack { TasteView().sheetTitle("Мои интересы") } }
     }
 
-    private func reload() { Task { await feed.refresh(language: language) } }
+    private func reload() { Task { await feed.refresh(language: language, only: only) } }
+    private func afterWatching() {
+        guard cinema.prefs.feedAfterWatch, opened == nil else { return }
+        Task { _ = await feed.refreshAfterWatching(language: language, only: only) }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            Button { feed.back() } label: { Image(systemName: "chevron.left").frame(width: 24, height: 22) }
+                .disabled(!feed.canGoBack).accessibilityLabel("Прошлая подборка")
+            Button { if feed.canGoForward { feed.forward() } else { reload() } } label: { Image(systemName: "chevron.right").frame(width: 24, height: 22) }
+                .disabled(feed.loading && !feed.canGoForward).accessibilityLabel(feed.canGoForward ? "Следующая подборка" : "Новая подборка")
+            Button(action: reload) { Image(systemName: "arrow.clockwise").frame(width: 24, height: 22) }
+                .disabled(feed.loading).accessibilityLabel("Обновить ленту")
+            Spacer(minLength: 0)
+            LanguageMenu()
+            Button { interests = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 24, height: 22) }.accessibilityLabel("Мои интересы")
+        }
+        .buttonStyle(.bordered)
+    }
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -70,6 +95,7 @@ struct VideoFeedView: View {
                 }
                 .contentShape(Rectangle()).onTapGesture { opened = c.item }
                 Spacer(minLength: 0)
+                WebHeart(item: c.item)
                 Menu {
                     Button { taste.model.more(c.item) } label: { Label("Больше такого", systemImage: "hand.thumbsup") }
                     Button { taste.model.less(c.item); withAnimation { feed.remove(c.id) } } label: { Label("Не интересно", systemImage: "hand.thumbsdown") }
@@ -96,12 +122,30 @@ struct VideoFeedView: View {
         else if let error = feed.error {
             VStack(spacing: 10) {
                 Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Повторить") { if feed.cards.isEmpty { reload() } else { Task { await feed.more(language: language) } } }.buttonStyle(.bordered)
+                Button("Повторить") { if feed.cards.isEmpty { reload() } else { Task { await feed.more(language: language, only: only) } } }.buttonStyle(.bordered)
             }
             .frame(maxWidth: .infinity)
         } else if feed.finished {
-            Button("Обновить ленту", action: reload).buttonStyle(.bordered).frame(maxWidth: .infinity)
+            VStack(spacing: 10) {
+                if only {
+                    Text("Новое на языке «\(VideoLanguage.title(language))» по вашим темам закончилось.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Button("Добавить другие языки") { cinema.prefs.onlyLanguage = false }.buttonStyle(.bordered)
+                }
+                Button("Обновить ленту", action: reload).buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity)
         }
+    }
+}
+
+struct LanguageFields: View {
+    @EnvironmentObject private var cinema: Cinema
+    var body: some View {
+        Picker("Язык видео", selection: $cinema.prefs.webLanguage) {
+            Text("Все языки").tag("")
+            ForEach(VideoLanguage.all, id: \.code) { Text($0.title).tag($0.code) }
+        }
+        if !cinema.prefs.webLanguage.isEmpty { Toggle("Только этот язык", isOn: $cinema.prefs.onlyLanguage) }
     }
 }
 
@@ -135,7 +179,8 @@ struct TasteView: View {
                 }
             }
             Section {
-                Picker("Язык видео", selection: $cinema.prefs.webLanguage) { Text("Сначала русский").tag("ru"); Text("Любой").tag("") }
+                LanguageFields()
+                Toggle("Обновлять ленту после просмотра", isOn: $cinema.prefs.feedAfterWatch)
                 Toggle("Учитывать, что я смотрю", isOn: $taste.model.learns)
                 Button("Сбросить рекомендации", role: .destructive) { resetting = true }
             } footer: { Text("Ваши вкусы хранятся только на этом iPhone. Каталогам отправляются обычные запросы: категория, тема или имя автора.") }

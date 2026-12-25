@@ -26,6 +26,7 @@ struct Video: Codable, Identifiable, Equatable, Hashable {
     var favorite = false
     var position = 0.0
     var watched = false
+    var seenAt: Date?
     /// Файлы субтитров, которые лежат рядом с видео.
     var subtitles: [String] = []
     /// Ссылка на файл, который остаётся в другом приложении и не копируется.
@@ -95,7 +96,13 @@ struct VideoPrefs: Codable, Equatable {
     var source = ""
     var category = "films"
     var webSort = "popular"
+    /// Пусто: видео на любом языке.
     var webLanguage = "ru"
+    /// Показывать только этот язык. Если выключено, он идёт первым, а остальные добавляются, когда видео кончились.
+    var onlyLanguage = true
+    /// После просмотра собирать ленту заново.
+    var feedAfterWatch = true
+    var keepHistory = true
 
     /// Настройки, для которых движок нужно запустить заново.
     var engine: String { "\(subtitleSize)|\(subtitleEncoding)|\(audioLanguage)|\(hardware)" }

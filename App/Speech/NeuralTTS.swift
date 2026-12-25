@@ -2,21 +2,25 @@ import Foundation
 import AVFoundation
 import SherpaOnnxC
 
-/// Офлайн-синтез моделями Supertonic и Piper через sherpa-onnx. Все вызовы идут в одной очереди.
+/// Офлайн-синтез: Silero напрямую, Supertonic и Piper через sherpa-onnx. Все вызовы идут в одной очереди.
 final class NeuralTTS: @unchecked Sendable {
     static let shared = NeuralTTS()
 
     private let queue = DispatchQueue(label: "tts.neural", qos: .userInitiated)
     private var handle: OpaquePointer?
+    private var silero: Silero?
     private var loaded = ""
 
     /// nil, если модель не загрузилась или текст нельзя произнести.
     func synthesize(_ text: String, voice key: String, language: String = "ru", speed: Double, pause: Double,
-                    stress: Bool = true, knowsYo: Bool = false) async -> AVAudioPCMBuffer? {
+                    stress: Bool = true, knowsYo: Bool = false, style: Silero.Style = .init()) async -> AVAudioPCMBuffer? {
         await withCheckedContinuation { (c: CheckedContinuation<AVAudioPCMBuffer?, Never>) in
             queue.async {
-                let marked = stress && language == "ru" ? Stress.shared.apply(text, knowsYo: knowsYo) : text
-                c.resume(returning: self.run(marked, key: key, language: language, speed: speed, pause: pause))
+                let pro = VoiceCatalog.proNumber(key)
+                let words = language == "ru" ? RussianText.expand(text, latin: pro != nil) : text
+                let marked = stress && language == "ru" ? Stress.shared.apply(words, knowsYo: knowsYo) : words
+                c.resume(returning: pro.map { self.speak(marked, key: key, speaker: $0, speed: speed, pause: pause, style: style) }
+                    ?? self.run(marked, key: key, language: language, speed: speed, pause: pause))
             }
         }
     }
@@ -30,6 +34,7 @@ final class NeuralTTS: @unchecked Sendable {
     private func release() {
         if let handle { SherpaOnnxDestroyOfflineTts(handle) }
         handle = nil
+        silero = nil
         loaded = ""
     }
 
@@ -75,6 +80,20 @@ final class NeuralTTS: @unchecked Sendable {
         return handle != nil
     }
 
+    private func speak(_ text: String, key: String, speaker: Int, speed: Double, pause: Double, style: Silero.Style) -> AVAudioPCMBuffer? {
+        if loaded != "silero" || silero == nil {
+            release()
+            guard let folder = VoiceCatalog.modelFolder(key), let s = Silero(folder: folder) else { return nil }
+            silero = s
+            loaded = "silero"
+        }
+        let own = min(max(speed, TimeStretch.safe.lowerBound), TimeStretch.safe.upperBound)
+        guard let x = silero?.say(text, speaker: speaker, rate: own, style: style) else { return nil }
+        // После многоточия диктор держит паузу дольше.
+        let trimmed = text.trimmingCharacters(in: .whitespaces), waits = trimmed.hasSuffix("…") || trimmed.hasSuffix("..")
+        return buffer(TimeStretch.apply(x, rate: speed / own, sampleRate: Silero.sampleRate), rate: Silero.sampleRate, silence: (pause + (waits ? 0.25 : 0)) / speed)
+    }
+
     private func run(_ text: String, key: String, language: String, speed: Double, pause: Double) -> AVAudioPCMBuffer? {
         guard load(key), let handle else { return nil }
         let own = min(max(speed, TimeStretch.safe.lowerBound), TimeStretch.safe.upperBound)
@@ -93,7 +112,11 @@ final class NeuralTTS: @unchecked Sendable {
         guard audio.pointee.n > 0, let source = audio.pointee.samples else { return nil }
         let samples = TimeStretch.apply(Array(UnsafeBufferPointer(start: source, count: Int(audio.pointee.n))),
                                         rate: speed / own, sampleRate: rate)
-        let n = samples.count, silence = Int(rate * pause / speed)
+        return buffer(samples, rate: rate, silence: pause / speed)
+    }
+
+    private func buffer(_ samples: [Float], rate: Double, silence seconds: Double) -> AVAudioPCMBuffer? {
+        let n = samples.count, silence = Int(rate * seconds)
         guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n + silence)),
               let out = buffer.floatChannelData?[0] else { return nil }

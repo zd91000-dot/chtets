@@ -14,6 +14,8 @@ final class VideoLibrary: ObservableObject {
 
     @Published private(set) var videos: [Video] = []
     @Published private(set) var recent: [Video] = []
+    /// История просмотров. Выключается в настройках видео.
+    var keepsHistory = true
     @Published private(set) var importing: (name: String, done: Int, total: Int)?
     @Published var message: String?
     private(set) var downloads: Downloads!
@@ -88,12 +90,15 @@ final class VideoLibrary: ObservableObject {
     func note(_ v: Video, position: Double, duration: Double, finished: Bool = false) {
         var copy = video(v.id) ?? recent.first { $0.id == v.id } ?? v
         copy.position = finished ? 0 : position
+        copy.seenAt = Date()
         if duration > 0 { copy.duration = duration }
         if finished { copy.watched = true }
         if let i = videos.firstIndex(where: { $0.id == v.id }) { videos[i] = copy }
         recent.removeAll { $0.id == v.id }
-        recent.insert(copy, at: 0)
-        if recent.count > 60 { recent.removeLast() }
+        if keepsHistory {
+            recent.insert(copy, at: 0)
+            if recent.count > 300 { recent.removeLast(recent.count - 300) }
+        }
         save()
     }
     /// Размер кадра некоторых файлов становится известен только при просмотре.
@@ -102,6 +107,8 @@ final class VideoLibrary: ObservableObject {
         edit(id) { $0.width = Int(size.width); $0.height = Int(size.height) }
     }
     func position(_ v: Video) -> Double { video(v.id)?.position ?? recent.first { $0.id == v.id }?.position ?? 0 }
+    /// Сохранённое видео, которое нашли в каталоге.
+    func saved(_ i: WebVideoItem) -> Video? { i.page.isEmpty ? nil : videos.first { $0.web?.page == i.page } }
     func clearRecent() { recent = []; save() }
     func forget(_ id: UUID) { recent.removeAll { $0.id == id }; save() }
 

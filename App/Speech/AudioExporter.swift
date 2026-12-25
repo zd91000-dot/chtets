@@ -39,7 +39,7 @@ final class AudioExporter: ObservableObject {
                         if voice.hasPrefix("neural:") {
                             if let b = await NeuralTTS.shared.synthesize(text, voice: String(voice.dropFirst(7)), language: language,
                                                                          speed: prefs.speed, pause: s.endsParagraph ? 0.45 : 0.2,
-                                                                         stress: prefs.stress, knowsYo: knowsYo) {
+                                                                         stress: prefs.stress, knowsYo: knowsYo, style: prefs.style) {
                                 try write(b, to: url)
                             }
                         } else {

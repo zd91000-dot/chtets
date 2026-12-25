@@ -377,6 +377,12 @@ struct VideoSettings: View {
                 if live { slider("Сдвиг субтитров", delay(cinema.subtitleDelay), Binding(get: { cinema.subtitleDelay }, set: { cinema.setSubtitleDelay($0) }), -10...10, 0.1, 0) }
             }
             Section {
+                LanguageFields()
+                Toggle("Обновлять ленту после просмотра", isOn: $cinema.prefs.feedAfterWatch)
+                Toggle("Сохранять историю просмотров", isOn: $cinema.prefs.keepHistory)
+            } header: { Text("Язык, лента и история") } footer: { Text("Язык действует на ленту, категории и поиск. С переключателем «Только этот язык» остальные видео не показываются совсем.") }
+            if !live { MiniBarSection() }
+            Section {
                 Picker("Качество просмотра", selection: $cinema.prefs.quality) {
                     Text("Авто").tag(0); Text("До 4K").tag(2160); Text("До 1080p").tag(1080); Text("До 720p").tag(720); Text("До 480p").tag(480)
                 }
