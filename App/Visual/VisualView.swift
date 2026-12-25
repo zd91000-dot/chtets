@@ -13,14 +13,14 @@ enum VisualShader {
     #define vec3 float3
     #define vec4 float4
     struct Uni { float2 res; float time, style, bass, level, beat, left, right, bars, light, pad; float4 c1, c2, c3, c4; float4 p1, p2, p3, p4; float sp[64]; float pk[64]; float wv[128]; };
-    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    constexpr sampler smp(filter::linear, mip_filter::linear, address::clamp_to_edge, max_anisotropy(4));
     #define ARG , constant Uni& U, texture2d<float> cov, texture2d<float> nxt
     #define PASS , U, cov, nxt
     #define SP(i) U.sp[i]
     #define PK(i) U.pk[i]
     #define WV(i) U.wv[i]
-    #define NEXT(q) nxt.sample(smp, (q)).rgb
-    #define COVER(q) cov.sample(smp, (q)).rgb
+    #define NEXT(q) nxt.sample(smp, (q), bias(-0.6)).rgb
+    #define COVER(q) cov.sample(smp, (q), bias(-0.6)).rgb
     static float mod(float x, float y) { return x - y * floor(x / y); }
     static float atan(float y, float x) { return atan2(y, x); }
     static float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -65,11 +65,11 @@ enum VisualShader {
     }
 }
 
-/// Рисует заставку на видеокарте. Чёткость сама снижается, если телефон не успевает.
+/// Рисует заставку на видеокарте. Если телефон не успевает, сначала снижается частота кадров и только потом чёткость.
 final class VisualRenderer: NSObject, MTKViewDelegate {
     struct Look { var scene = 0; var speed = 1.0; var light = 1.0; var bars = 32; var colors: [SIMD3<Float>] = []
                   var back = SIMD3<Float>(0, 0, 0); var backPower = 0.0; var hue = 0.0; var flow = 0.0; var saturation = 1.0
-                  var every = 20.0; var effect = -1; var overlay = 0; var tint = 0.0; var motion = 1.0; var dim = 0.0 }
+                  var every = 20.0; var effect = -1; var overlay = 0; var tint = 0.0; var motion = 1.0; var dim = 0.0; var sharp = "max"; var fps = 60 }
 
     var look = Look()
     private let sound: () -> SoundPicture
@@ -80,6 +80,8 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
     private var time = Double.random(in: 5...60)
     private var last = 0.0
     private var scale: CGFloat = 0
+    private var rate = 60
+    private var kind = ""
     private var slow = 0
     private var fast = 0
     private var cost = 0.0
@@ -102,7 +104,8 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
 
     func setCover(_ image: UIImage?) {
         guard let device = VisualShader.device else { return }
-        let side = 256
+        // Обложка видна крупно на пластинке и в «Живой обложке».
+        let side = image == nil ? 256 : 1024
         var data = image.flatMap { VisualStore.pixels($0, side: side) } ?? []
         if data.isEmpty {
             // Без обложки: мягкий переход цветов палитры.
@@ -115,9 +118,14 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
                 data[at] = UInt8(min(v.x, 1) * 255); data[at + 1] = UInt8(min(v.y, 1) * 255); data[at + 2] = UInt8(min(v.z, 1) * 255)
             } }
         }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: side, height: side, mipmapped: false)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: side, height: side, mipmapped: true)
         guard let t = device.makeTexture(descriptor: d) else { return }
         t.replace(region: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0, withBytes: data, bytesPerRow: side * 4)
+        if let b = queue?.makeCommandBuffer(), let mips = b.makeBlitCommandEncoder() {
+            mips.generateMipmaps(for: t)
+            mips.endEncoding()
+            b.commit()
+        }
         cover = t
     }
 
@@ -168,16 +176,34 @@ final class VisualRenderer: NSObject, MTKViewDelegate {
         buffer.commit()
     }
 
-    /// Держит нагрузку на видеокарту в пределах, чтобы телефон не грелся.
+    /// Держит нагрузку на видеокарту в пределах, чтобы движение оставалось ровным.
     private func fit(_ view: MTKView) {
-        let top = min(view.window?.screen.scale ?? 2, 3)
-        if scale == 0 { scale = min(top, 2) }
-        let budget = 1 / Double(max(view.preferredFramesPerSecond, 1))
-        if cost > budget * 0.55 { slow += 1; fast = 0 } else if cost < budget * 0.22 { fast += 1; slow = 0 } else { slow = 0; fast = 0 }
-        if slow > 6 { scale = max(0.6, scale * 0.8); slow = 0 }
-        if fast > 240 { scale = min(top, scale * 1.15); fast = 0 }
+        let native = view.window?.screen.nativeScale ?? 3
+        let range = Self.range(look.sharp, native: native, isPhoto: look.scene >= 20)
+        if scale == 0 || kind != look.sharp + "\(look.scene >= 20)" { scale = range.top; kind = look.sharp + "\(look.scene >= 20)"; rate = look.fps }
+        rate = min(rate, look.fps)
+        let budget = 1 / Double(max(rate, 1))
+        if cost > budget * 0.8 { slow += 1; fast = 0 } else if cost < budget * 0.3 { fast += 1; slow = 0 } else { slow = 0; fast = 0 }
+        if slow > 8 {
+            slow = 0
+            if rate > 30 { rate = 30 } else { scale = max(range.low, scale * 0.88) }
+        }
+        if fast > 240 {
+            fast = 0
+            if scale < range.top { scale = min(range.top, scale * 1.12) } else if cost < 0.3 / Double(look.fps) { rate = look.fps }
+        }
+        if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
         let size = CGSize(width: max(1, (view.bounds.width * scale).rounded()), height: max(1, (view.bounds.height * scale).rounded()))
         if abs(view.drawableSize.width - size.width) > 1 || abs(view.drawableSize.height - size.height) > 1 { view.drawableSize = size }
+    }
+
+    /// Сколько точек рисовать на одну точку интерфейса. Картины рисуются быстро, им всегда достаётся полный экран.
+    static func range(_ sharp: String, native: CGFloat, isPhoto: Bool) -> (low: CGFloat, top: CGFloat) {
+        switch sharp {
+        case "save": return (min(1, native), isPhoto ? min(2, native) : min(1.5, native))
+        case "balance": return (min(1.4, native), isPhoto ? native : min(2.2, native))
+        default: return (isPhoto ? native : min(2, native), native)
+        }
     }
 }
 
@@ -216,13 +242,12 @@ struct VisualView: UIViewRepresentable {
 
     func updateUIView(_ v: MTKView, context: Context) {
         let box = context.coordinator
-        v.preferredFramesPerSecond = prefs.smooth ? 60 : 30
         ear.listen = prefs.listen
         ear.power = prefs.power
         let recolored = box.renderer.look.colors != colors
         box.renderer.look = .init(scene: scene ?? prefs.scene, speed: prefs.speed, light: prefs.light, bars: prefs.bars, colors: colors,
                                   back: VisualStore.rgb(prefs.back), backPower: prefs.backPower, hue: prefs.hue, flow: prefs.flow, saturation: prefs.saturation,
-                                  every: Double(prefs.photoEvery), effect: prefs.photoEffect, overlay: prefs.photoOverlay, tint: prefs.photoTint, motion: prefs.photoMotion, dim: prefs.photoDim)
+                                  every: Double(prefs.photoEvery), effect: prefs.photoEffect, overlay: prefs.photoOverlay, tint: prefs.photoTint, motion: prefs.photoMotion, dim: prefs.photoDim, sharp: prefs.sharp, fps: prefs.smooth ? 60 : 30)
         let shownScene = VisualScene.named(scene ?? prefs.scene)
         v.isOpaque = shownScene.theme != "video"
         v.backgroundColor = v.isOpaque ? .black : .clear

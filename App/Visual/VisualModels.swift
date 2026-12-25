@@ -78,6 +78,8 @@ struct VisualPrefs: Codable, Equatable {
     /// Через сколько секунд заставка сама раскроется на весь экран, 0 никогда.
     var auto = 0
     var smooth = true
+    /// Чёткость: max все точки экрана, balance чуть меньше, save бережёт заряд.
+    var sharp = "max"
     /// Когда слушать интернет-звук второй раз ради заставки: wifi, always, never.
     var listen = "wifi"
 }
@@ -182,7 +184,7 @@ final class VisualStore: ObservableObject {
         let done: Bool = data.withUnsafeMutableBytes { raw in
             guard let c = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            c.interpolationQuality = .medium
+            c.interpolationQuality = side > 100 ? .high : .medium
             c.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }

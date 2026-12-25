@@ -59,6 +59,70 @@ final class VideoTests: XCTestCase {
         XCTAssertLessThan(bare.count, 4, "без кадра: \(bare)")
     }
 
+    /// Ролик, снятый телефоном вертикально, хранится лёжа. Приложение должно считать его высоким.
+    func testPhoneVideoIsTall() async throws {
+        let lib = library()
+        let v = try await lib.importOne(try folder().appendingPathComponent("long-turned.mp4"))
+        let cinema = player(lib)
+        cinema.prefs.repeatOne = true
+        cinema.play(v, in: [v])
+        try await wait(15) { cinema.size.width > 0 }
+        XCTAssertEqual(cinema.size, CGSize(width: 144, height: 176))
+        cinema.close()
+    }
+
+    func testTurnRule() {
+        let film = CGSize(width: 1920, height: 1080), clip = CGSize(width: 1080, height: 1920)
+        var r = TurnRule()
+        r.start("auto", video: .zero)
+        XCTAssertEqual(r.side, .portrait)
+        r.fit(film)
+        XCTAssertEqual(r.side, .landscapeRight)
+        // Телефон держат прямо: фильм остаётся горизонтальным, пока телефон не наклонят.
+        r.tilt(x: 0, y: -1)
+        XCTAssertEqual(r.side, .landscapeRight)
+        r.tilt(x: 1, y: 0)
+        XCTAssertEqual(r.side, .landscapeLeft)
+        r.tilt(x: 0.5, y: -0.5)
+        XCTAssertEqual(r.side, .landscapeLeft)
+        r.tilt(x: 0, y: -1)
+        XCTAssertEqual(r.side, .portrait)
+        r.toggle()
+        XCTAssertEqual(r.side, .landscapeRight)
+        r.toggle()
+        r.fit(film)
+        XCTAssertEqual(r.side, .portrait, "выбор кнопкой важнее размера ролика")
+        r.start("auto", video: clip)
+        XCTAssertEqual(r.side, .portrait)
+        r.start("wide", video: clip)
+        r.tilt(x: -1, y: 0)
+        r.tilt(x: 0, y: -1)
+        XCTAssertEqual(r.side, .landscapeRight)
+        r.start("tall", video: film)
+        r.tilt(x: -1, y: 0)
+        XCTAssertEqual(r.side, .portrait)
+    }
+
+    /// Экран действительно поворачивается и возвращается обратно.
+    func testScreenTurns() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Только iPhone") }
+        let turn = ScreenTurn.shared
+        turn.open("auto", video: CGSize(width: 1920, height: 1080))
+        try await wait(8) { scene.interfaceOrientation.isLandscape }
+        XCTAssertTrue(scene.interfaceOrientation.isLandscape)
+        XCTAssertTrue(turn.isWide)
+        turn.toggle()
+        try await wait(8) { scene.interfaceOrientation == .portrait }
+        XCTAssertEqual(scene.interfaceOrientation, .portrait)
+        turn.toggle()
+        try await wait(8) { scene.interfaceOrientation.isLandscape }
+        turn.close()
+        try await wait(8) { scene.interfaceOrientation == .portrait && ScreenTurn.allowed == .allButUpsideDown }
+        XCTAssertEqual(scene.interfaceOrientation, .portrait)
+        XCTAssertEqual(ScreenTurn.allowed, .allButUpsideDown)
+    }
+
     func testTracksAndSubtitles() async throws {
         let lib = library(), dir = try folder()
         let v = try await lib.importOne(dir.appendingPathComponent("tracks.mkv"))

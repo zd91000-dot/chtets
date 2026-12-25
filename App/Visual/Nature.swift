@@ -46,7 +46,7 @@ final class NatureStore: ObservableObject {
     @discardableResult
     func add(_ data: Data) -> Bool {
         let name = String(format: "%.0f-", Date().timeIntervalSince1970 * 1000) + String(UUID().uuidString.prefix(6)) + ".jpg"
-        guard let image = Self.shrink(data), let jpg = UIImage(cgImage: image).jpegData(compressionQuality: 0.88),
+        guard let image = Self.shrink(data), let jpg = UIImage(cgImage: image).jpegData(compressionQuality: 0.92),
               (try? jpg.write(to: root.appendingPathComponent(name))) != nil else { return false }
         reload()
         return true
@@ -69,7 +69,7 @@ final class NatureStore: ObservableObject {
         reload()
     }
 
-    nonisolated static func shrink(_ data: Data, side: Int = 2400) -> CGImage? {
+    nonisolated static func shrink(_ data: Data, side: Int = 3600) -> CGImage? {
         guard let s = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: side]
         return CGImageSourceCreateThumbnailAtIndex(s, 0, options as CFDictionary)
@@ -131,7 +131,11 @@ final class NatureSlides {
         at += 1
         guard let url = photo.url else { loading = false; failures += 1; return }
         let options: [MTKTextureLoader.Option: Any] = [.SRGB: false, .generateMipmaps: true, .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue)]
-        loader.newTexture(URL: url, options: options) { [weak self] texture, _ in
+        let loader = self.loader
+        // Картина в полном разрешении раскрывается в фоне, чтобы заставка не дёргалась.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = (try? Data(contentsOf: url)).flatMap { NatureStore.shrink($0) }
+            let texture = image.flatMap { try? loader.newTexture(cgImage: $0, options: options) }
             DispatchQueue.main.async {
                 guard let self, self.key == mine else { return }
                 self.loading = false

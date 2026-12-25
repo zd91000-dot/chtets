@@ -75,7 +75,8 @@ struct VideoPrefs: Codable, Equatable {
     var hardware = true
     var deinterlace = false
     var gestures = true
-    var landscape = false
+    /// Поворот экрана: auto по ролику и наклону, tilt по наклону, wide и tall всегда одинаково.
+    var turn = "auto"
     var volume = 100
     var subtitlesOn = true
     var subtitleSize = 16

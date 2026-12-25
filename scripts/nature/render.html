@@ -64,7 +64,7 @@ const P=g.createProgram();g.attachShader(P,sh(g.VERTEX_SHADER,'#version 300 es\n
 say('шейдер собран за '+Math.round(performance.now()-T0)+' мс');const n3=a=>{const l=Math.hypot(...a);return a.map(x=>x/l)},D=document.getElementById('d'),rest=()=>new Promise(r=>setTimeout(r,0));D.width=W;D.height=HH;
 (async()=>{for(const n of q.get('n').split(',')){try{const sc=SCENES[n],v={...BASE,...sc.v};v.sun=n3(v.sun);v.R=[W,HH];
  for(const k in v){const l=g.getUniformLocation(P,k);if(!l)continue;const x=v[k];Array.isArray(x)?(x.length==2?g.uniform2f(l,...x):g.uniform3f(l,...x)):g.uniform1f(l,x)}
- g.enable(g.SCISSOR_TEST);const T=v.trees?40:80,px=new Uint8Array(4);for(let y=0;y<HH;y+=T){for(let x=0;x<W;x+=T){g.scissor(x,y,T,T);g.drawArrays(g.TRIANGLES,0,3);g.readPixels(x,y,1,1,g.RGBA,g.UNSIGNED_BYTE,px)}await rest()}
+ g.enable(g.SCISSOR_TEST);const T=v.trees?48:90,px=new Uint8Array(4);for(let y=0;y<HH;y+=T){for(let x=0;x<W;x+=T){g.scissor(x,y,T,T);g.drawArrays(g.TRIANGLES,0,3);g.readPixels(x,y,1,1,g.RGBA,g.UNSIGNED_BYTE,px)}await rest()}
  const c=D.getContext('2d');c.setTransform(1,0,0,1,0,0);c.drawImage(C,0,0);if(sc.draw)sc.draw(c,W,HH);
  if(g.isContextLost()){say('ERR видеокарта сбросила '+n);break}await fetch('/'+n,{method:'POST',body:await new Promise(r=>D.toBlob(r,'image/png'))})}catch(e){say('ERR '+n+' '+e.stack)}}})();
 </script>

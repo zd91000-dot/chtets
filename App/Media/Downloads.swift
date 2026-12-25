@@ -44,7 +44,7 @@ final class Downloads: NSObject, ObservableObject {
         let c = background ? URLSessionConfiguration.background(withIdentifier: sessionID) : .default
         c.httpMaximumConnectionsPerHost = 2
         c.timeoutIntervalForRequest = 60
-        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.6"]
+        c.httpAdditionalHeaders = ["User-Agent": "Tembr/2.7"]
         if background { c.sessionSendsLaunchEvents = true }
         session = URLSession(configuration: c, delegate: self, delegateQueue: .main)
         // Загрузки, начатые до перезапуска приложения, снова появляются в списке.
@@ -195,6 +195,7 @@ extension Downloads: URLSessionDownloadDelegate {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { ScreenTurn.allowed }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         Downloads.wakeUp[identifier] = completionHandler
     }

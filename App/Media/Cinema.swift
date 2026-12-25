@@ -182,7 +182,7 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
             guard let link = URL(string: variant?.url ?? video.web?.stream ?? "") else { fail("Неверный адрес видео."); return }
             media = VLCMedia(url: link)
             media.addOption(":network-caching=\(Int(prefs.buffer * 1000))")
-            media.addOption(":http-user-agent=Tembr/2.6")
+            media.addOption(":http-user-agent=Tembr/2.7")
             if variant?.isAdaptive == true, prefs.quality > 0 { media.addOption(":adaptive-maxheight=\(prefs.quality)") }
         } else {
             guard let file = library.url(video) else { fail("Файл «\(video.title)» не найден. Возможно, его переместили или удалили."); return }
@@ -342,11 +342,21 @@ final class Cinema: NSObject, ObservableObject, AudioSource {
         if s != subtitles { subtitles = s }
         if vlc.currentAudioTrackIndex != audioTrack { audioTrack = vlc.currentAudioTrackIndex }
         if vlc.currentVideoSubTitleIndex != subtitle { subtitle = vlc.currentVideoSubTitleIndex }
-        let now = vlc.videoSize
+        let now = Self.upright(vlc.media) ?? vlc.videoSize
         if now != size, now.width > 0 {
             size = now
             if let video { library.learn(video.id, size: now) }
         }
+    }
+
+    /// Ролики с телефона хранятся лёжа с пометкой «повернуть». Для них возвращает размер, как видит зритель.
+    private static func upright(_ media: VLCMedia?) -> CGSize? {
+        for t in (media?.tracksInformation ?? []).compactMap({ $0 as? [String: Any] }) {
+            guard let turn = t[VLCMediaTracksInformationVideoOrientation] as? NSNumber, turn.intValue >= 4,
+                  let w = t[VLCMediaTracksInformationVideoWidth] as? NSNumber, let h = t[VLCMediaTracksInformationVideoHeight] as? NSNumber, w.intValue > 0 else { continue }
+            return CGSize(width: h.doubleValue, height: w.doubleValue)
+        }
+        return nil
     }
 
     // MARK: Наблюдение за движком

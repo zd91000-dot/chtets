@@ -164,13 +164,20 @@ final class VisualTests: XCTestCase {
         XCTAssertGreaterThan(list.count, 20)
         for p in list {
             let u = try XCTUnwrap(p.url, p.file)
-            let i = try XCTUnwrap(NatureStore.shrink(try Data(contentsOf: u), side: 3000), p.file)
-            XCTAssertGreaterThanOrEqual(min(i.width, i.height), 1200, p.file)
+            let i = try XCTUnwrap(NatureStore.shrink(try Data(contentsOf: u)), p.file)
+            XCTAssertGreaterThanOrEqual(min(i.width, i.height), 2600, p.file)
         }
         for s in VisualScene.nature where !["own", "video", "all"].contains(s.theme) {
             XCTAssertGreaterThanOrEqual(list.filter { $0.theme == s.theme }.count, 2, s.name)
         }
         XCTAssertEqual(Set(VisualScene.all.map(\.id)).count, VisualScene.all.count)
+    }
+
+    func testSharpness() {
+        XCTAssertEqual(VisualRenderer.range("max", native: 3, isPhoto: true).low, 3)
+        XCTAssertEqual(VisualRenderer.range("max", native: 3, isPhoto: false).top, 3)
+        XCTAssertEqual(VisualRenderer.range("max", native: 3, isPhoto: false).low, 2)
+        XCTAssertLessThan(VisualRenderer.range("save", native: 3, isPhoto: false).top, 2)
     }
 
     /// Сжатый голос разворачивается в файл заявленного размера, повреждённый отклоняется.

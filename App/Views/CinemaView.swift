@@ -53,7 +53,7 @@ struct CinemaView: View {
     @State private var startValue = 0.0
     @State private var settings = false
     @State private var picking = false
-    @State private var landscape = false
+    @ObservedObject private var turn = ScreenTurn.shared
 
     /// Для снимка экрана при автоматической сборке.
     private static let pinned = ProcessInfo.processInfo.arguments.contains("-videoPlay")
@@ -90,8 +90,10 @@ struct CinemaView: View {
             let busy = settings || picking || dragging != nil || !cinema.isActive
             if controls, !busy, !Self.pinned, Date().timeIntervalSince(touched) > 4 { withAnimation { controls = false } }
         }
-        .onAppear { if cinema.prefs.landscape { rotate(true) } }
-        .onDisappear { cinema.close(); rotate(false) }
+        .onAppear { turn.open(cinema.prefs.turn, video: cinema.size) }
+        .onDisappear { cinema.close(); turn.close() }
+        .onChange(of: cinema.size) { turn.fit($0) }
+        .onChange(of: cinema.prefs.turn) { turn.use($0, video: cinema.size) }
         .sheet(isPresented: $settings) { NavigationStack { VideoSettings(live: true).sheetTitle("Настройки видео") }.tint(.indigo) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { r in if case .success(let u) = r { cinema.addSubtitles(u) } }
         .alert("Видео", isPresented: Binding(get: { cinema.errorText != nil }, set: { if !$0 { cinema.errorText = nil } })) {
@@ -233,7 +235,13 @@ struct CinemaView: View {
                 shape
                 timer
                 Spacer(minLength: 0)
-                button("rotate.right", "Повернуть экран") { rotate(!landscape) }
+                Button { touched = Date(); turn.toggle() } label: {
+                    Label(turn.isWide ? "Вертикально" : "Повернуть", systemImage: turn.isWide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .labelStyle(TurnLabel(wide: turn.isWide)).padding(.horizontal, 12).frame(height: 40)
+                        .background(.white.opacity(0.22), in: Capsule()).contentShape(Capsule())
+                }
+                .accessibilityLabel(turn.isWide ? "Показать вертикально" : "Повернуть экран горизонтально")
+                .contextMenu { TurnPicker(turn: $cinema.prefs.turn) }
             }
         }
         .background(shade)
@@ -304,12 +312,23 @@ struct CinemaView: View {
     private func button(_ name: String, _ label: String, _ font: Font = .title3, _ action: @escaping () -> Void) -> some View {
         Button { touched = Date(); action() } label: { Image(systemName: name).font(font).frame(width: 46, height: 46).contentShape(Rectangle()) }.accessibilityLabel(label)
     }
+}
 
-    private func rotate(_ on: Bool) {
-        landscape = on
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        scene?.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait)) { _ in }
+/// На узком экране рядом со значком не хватает места для подписи.
+private struct TurnLabel: LabelStyle {
+    let wide: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon.font(.body.weight(.semibold)); if wide { configuration.title.font(.footnote.weight(.semibold)) } }
+    }
+}
+
+struct TurnPicker: View {
+    @Binding var turn: String
+    var body: some View {
+        Picker("Поворот экрана", selection: $turn) {
+            Text("Сам, по видео и наклону").tag("auto"); Text("По наклону телефона").tag("tilt")
+            Text("Всегда горизонтально").tag("wide"); Text("Всегда вертикально").tag("tall")
+        }
     }
 }
 
@@ -325,7 +344,7 @@ struct VideoSettings: View {
                 Toggle("Включать следующее видео", isOn: $cinema.prefs.autoNext)
                 Toggle("Повторять одно видео", isOn: $cinema.prefs.repeatOne)
                 Toggle("Звук при заблокированном экране", isOn: $cinema.prefs.background)
-                Toggle("Открывать горизонтально", isOn: $cinema.prefs.landscape)
+                TurnPicker(turn: $cinema.prefs.turn)
                 Toggle("Жесты яркости, громкости и перемотки", isOn: $cinema.prefs.gestures)
                 Picker("Шаг перемотки", selection: $cinema.prefs.skip) { ForEach([5, 10, 15, 30, 60], id: \.self) { Text("\($0) с").tag($0) } }
                 slider("Скорость", speedText(cinema.prefs.speed), $cinema.prefs.speed, 0.25...4, 0.05, 1)

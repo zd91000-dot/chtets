@@ -247,6 +247,7 @@ struct VisualSettings: View {
                 if [0, 4].contains(visual.prefs.scene) {
                     Stepper("Столбиков: \(visual.prefs.bars)", value: $visual.prefs.bars, in: 12...64, step: 4)
                 }
+                Picker("Чёткость", selection: $visual.prefs.sharp) { Text("Максимальная").tag("max"); Text("Средняя").tag("balance"); Text("Экономная").tag("save") }
                 Toggle("Плавность 60 кадров", isOn: $visual.prefs.smooth)
             }
             Section("Что звучит") {

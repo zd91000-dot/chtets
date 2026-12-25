@@ -1,202 +1,202 @@
 [
  {
-  "file": "animals-1.jpg",
+  "file": "animals-1.webp",
   "theme": "animals",
-  "focus": 0.55,
+  "focus": 0.51,
   "water": 0,
   "effect": 5
  },
  {
-  "file": "animals-2.jpg",
+  "file": "animals-2.webp",
   "theme": "animals",
-  "focus": 0.45,
+  "focus": 0.61,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "animals-3.jpg",
+  "file": "animals-3.webp",
   "theme": "animals",
   "focus": 0.63,
   "water": 0,
   "effect": 3
  },
  {
-  "file": "aurora-1.jpg",
+  "file": "aurora-1.webp",
   "theme": "aurora",
   "focus": 0.58,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "aurora-2.jpg",
+  "file": "aurora-2.webp",
   "theme": "aurora",
   "focus": 0.4,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "beach-1.jpg",
+  "file": "beach-1.webp",
   "theme": "beach",
   "focus": 0.22,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "beach-2.jpg",
+  "file": "beach-2.webp",
   "theme": "beach",
   "focus": 0.72,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "beach-3.jpg",
+  "file": "beach-3.webp",
   "theme": "beach",
   "focus": 0.8,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "doves-1.jpg",
+  "file": "doves-1.webp",
   "theme": "doves",
   "focus": 0.5,
   "water": 0.3,
   "effect": 6
  },
  {
-  "file": "doves-2.jpg",
+  "file": "doves-2.webp",
   "theme": "doves",
   "focus": 0.5,
   "water": 0.32,
   "effect": 6
  },
  {
-  "file": "forest-1.jpg",
+  "file": "forest-1.webp",
   "theme": "forest",
   "focus": 0.5,
   "water": 0.08,
   "effect": 4
  },
  {
-  "file": "forest-2.jpg",
+  "file": "forest-2.webp",
   "theme": "forest",
   "focus": 0.6,
   "water": 0.22,
   "effect": 7
  },
  {
-  "file": "forest-3.jpg",
+  "file": "forest-3.webp",
   "theme": "forest",
   "focus": 0.6,
   "water": 0.08,
   "effect": 4
  },
  {
-  "file": "forest-4.jpg",
+  "file": "forest-4.webp",
   "theme": "forest",
   "focus": 0.62,
   "water": 0.22,
   "effect": 5
  },
  {
-  "file": "roads-1.jpg",
+  "file": "roads-1.webp",
   "theme": "roads",
   "focus": 0.88,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "roads-2.jpg",
+  "file": "roads-2.webp",
   "theme": "roads",
   "focus": 0.86,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "sea-1.jpg",
+  "file": "sea-1.webp",
   "theme": "sea",
   "focus": 0.5,
   "water": 0.44,
   "effect": 0
  },
  {
-  "file": "sea-2.jpg",
+  "file": "sea-2.webp",
   "theme": "sea",
   "focus": 0.55,
   "water": 0.28,
   "effect": 0
  },
  {
-  "file": "sea-3.jpg",
+  "file": "sea-3.webp",
   "theme": "sea",
   "focus": 0.5,
   "water": 0.36,
   "effect": 0
  },
  {
-  "file": "sea-4.jpg",
+  "file": "sea-4.webp",
   "theme": "sea",
   "focus": 0.6,
   "water": 0.36,
   "effect": 3
  },
  {
-  "file": "ski-1.jpg",
+  "file": "ski-1.webp",
   "theme": "ski",
   "focus": 0.64,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "ski-2.jpg",
+  "file": "ski-2.webp",
   "theme": "ski",
   "focus": 0.46,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "snow-1.jpg",
+  "file": "snow-1.webp",
   "theme": "snow",
   "focus": 0.35,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "snow-2.jpg",
+  "file": "snow-2.webp",
   "theme": "snow",
   "focus": 0.25,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "snow-3.jpg",
+  "file": "snow-3.webp",
   "theme": "snow",
   "focus": 0.55,
   "water": 0.32,
   "effect": 0
  },
  {
-  "file": "snow-4.jpg",
+  "file": "snow-4.webp",
   "theme": "snow",
   "focus": 0.3,
   "water": 0,
   "effect": 1
  },
  {
-  "file": "sunset-1.jpg",
+  "file": "sunset-1.webp",
   "theme": "sunset",
   "focus": 0.55,
   "water": 0.42,
   "effect": 0
  },
  {
-  "file": "sunset-2.jpg",
+  "file": "sunset-2.webp",
   "theme": "sunset",
   "focus": 0.6,
   "water": 0,
   "effect": 0
  },
  {
-  "file": "sunset-3.jpg",
+  "file": "sunset-3.webp",
   "theme": "sunset",
   "focus": 0.6,
   "water": 0.36,
